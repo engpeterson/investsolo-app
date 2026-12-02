@@ -18,14 +18,15 @@
       <p>Gestão de obras de sondagem de solo</p>
     </div>
     <form id="login-form">
-      <label>Usuário
-        <select id="login-user" required></select>
+      <label>E-mail
+        <input type="email" id="login-email" autocomplete="username" required>
       </label>
       <label>Senha
-        <input type="password" id="login-senha" placeholder="1234" required>
+        <input type="password" id="login-senha" autocomplete="current-password" required>
       </label>
       <button type="submit" class="btn btn-primary btn-block">Entrar</button>
-      <p class="login-hint">Ambiente de demonstração — senha padrão: <strong>1234</strong></p>
+      <p class="login-hint">Os dados ficam na nuvem: entre com o mesmo e-mail em qualquer computador.</p>
+      <p class="login-hint hidden" id="login-aviso">A nuvem ainda não foi configurada.</p>
     </form>
   </div>
 </div>
@@ -106,7 +107,10 @@
 <script src="js/vendor/pdf.min.js"></script>
 
 <!-- App -->
+<script src="js/vendor/supabase.min.js"></script>
+<script src="js/config.js"></script>
 <script src="js/data.js"></script>
+<script src="js/nuvem.js"></script>
 <script src="js/utils.js"></script>
 <script src="js/anexos.js"></script>
 <script src="js/auth.js"></script>

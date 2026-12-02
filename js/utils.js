@@ -186,3 +186,8 @@ function closeModal() {
   document.getElementById('modal-root').innerHTML = '';
   document.removeEventListener('keydown', escCloseOnce);
 }
+
+// true quando a tela é de celular (mesmo ponto de quebra do CSS).
+function ehCelular() {
+  return window.matchMedia('(max-width: 640px)').matches;
+}

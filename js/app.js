@@ -24,11 +24,21 @@ const Views = {
 function switchView(viewId) {
   if (!Auth.can(viewId)) { toast('Você não tem permissão para acessar esta seção.', 'error'); return; }
   AppState.currentView = viewId;
-  document.querySelectorAll('.nav-item[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === viewId));
+  document.querySelectorAll('.nav-item[data-view], .bnav-item[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === viewId));
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   document.getElementById(`view-${viewId}`).classList.remove('hidden');
   Views[viewId].render(document.getElementById(`view-${viewId}`));
+  fecharMenuLateral();
+  document.querySelector('.content').scrollTop = 0;
+}
+
+function fecharMenuLateral() {
   document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebar-backdrop').classList.remove('open');
+}
+function abrirMenuLateral() {
+  document.getElementById('sidebar').classList.add('open');
+  document.getElementById('sidebar-backdrop').classList.add('open');
 }
 
 function applyTheme(theme) {
@@ -119,7 +129,7 @@ function boot() {
   document.getElementById('user-perfil').textContent = user.perfil;
   document.getElementById('user-avatar').textContent = iniciais(user.nome);
 
-  document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
+  document.querySelectorAll('.nav-item[data-view], .bnav-item[data-view]').forEach(btn => {
     btn.classList.toggle('hidden', !Auth.can(btn.dataset.view));
   });
 
@@ -174,10 +184,29 @@ document.getElementById('theme-toggle').addEventListener('click', () => {
 });
 
 document.getElementById('hamburger').addEventListener('click', () => {
-  document.getElementById('sidebar').classList.toggle('open');
+  if (document.getElementById('sidebar').classList.contains('open')) fecharMenuLateral();
+  else abrirMenuLateral();
 });
+document.getElementById('bnav-mais').addEventListener('click', abrirMenuLateral);
+document.getElementById('sidebar-backdrop').addEventListener('click', fecharMenuLateral);
 
-document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
+// No celular as tabelas viram cartões: cada célula recebe o nome da coluna
+// (data-label) para aparecer como rótulo. Vale para todas as telas, inclusive
+// as que se redesenham depois de filtros ou edições.
+function rotularTabelas(raiz) {
+  raiz.querySelectorAll('table.data-table').forEach((tabela) => {
+    const titulos = [...tabela.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    if (!titulos.length) return;
+    tabela.querySelectorAll('tbody tr').forEach((tr) => {
+      [...tr.children].forEach((td, i) => {
+        if (titulos[i] && !td.hasAttribute('data-label')) td.setAttribute('data-label', titulos[i]);
+      });
+    });
+  });
+}
+new MutationObserver(() => rotularTabelas(document)).observe(document.body, { childList: true, subtree: true });
+
+document.querySelectorAll('.nav-item[data-view], .bnav-item[data-view]').forEach(btn => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 

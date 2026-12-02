@@ -45,8 +45,13 @@ const Agenda = {
     this.calendar = new FullCalendar.Calendar(calEl, {
       locale: 'pt-br',
       height: 'auto',
-      headerToolbar: { left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek,timeGridDay' },
-      initialView: 'dayGridMonth',
+      // No celular a grade do mês fica apertada demais: abre em lista da semana.
+      headerToolbar: ehCelular()
+        ? { left: 'prev,next', center: 'title', right: 'listWeek,dayGridMonth' }
+        : { left: 'prev,next today', center: 'title', right: 'dayGridMonth,timeGridWeek,timeGridDay' },
+      buttonText: { listWeek: 'Lista', dayGridMonth: 'Mês' },
+      initialView: ehCelular() ? 'listWeek' : 'dayGridMonth',
+      longPressDelay: 350,
       events,
       editable: true,
       eventClick: (info) => openObraModal(info.event.id),

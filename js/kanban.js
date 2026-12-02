@@ -66,6 +66,11 @@ function renderKanbanBoard(container) {
       Sortable.create(body, {
         group: 'kanban',
         animation: 150,
+        // No toque, segurar o cartão um instante para arrastar; assim o dedo
+        // continua rolando a tela normalmente.
+        delay: 250,
+        delayOnTouchOnly: true,
+        touchStartThreshold: 5,
         ghostClass: 'sortable-ghost',
         onAdd: (evt) => {
           const obraId = evt.item.dataset.id;

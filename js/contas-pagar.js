@@ -226,6 +226,11 @@ function criarLinhaGrupoAtraso(itens, ctx) {
   });
   const verBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Ver parcelas');
   verBtn.addEventListener('click', () => abrirParcelasModal(itens, ctx));
+  // Editar abre a parcela mais recente: as próximas parcelas geradas copiam os dados dela.
+  const editBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Editar a parcela mais recente (as próximas seguem os valores dela)' }, 'Editar');
+  editBtn.addEventListener('click', () => openContaModal(ultima.id, ctx));
+  const excluirBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Exclui a conta inteira e encerra a repetição mensal' }, 'Excluir');
+  excluirBtn.addEventListener('click', () => excluirContaRecorrente(primeira, ctx));
 
   return el('tr', {}, [
     el('td', {}, primeira.descricao),
@@ -234,8 +239,24 @@ function criarLinhaGrupoAtraso(itens, ctx) {
     el('td', {}, `${formatDateBR(primeira.vencimento)} – ${formatDateBR(ultima.vencimento)}`),
     el('td', {}, 'Mensal'),
     el('td', {}, pill),
-    el('td', { class: 'table-actions' }, [pagarTodasBtn, verBtn]),
+    el('td', { class: 'table-actions' }, [pagarTodasBtn, verBtn, editBtn, excluirBtn]),
   ]);
+}
+
+// Exclui TODAS as parcelas (atrasadas, pagas e futuras) de uma conta recorrente,
+// encerrando a repetição mensal. Pede confirmação mostrando o que será apagado.
+function excluirContaRecorrente(conta, ctx) {
+  const todas = ctx.getLista().filter(c => c.recorrenciaId && c.recorrenciaId === conta.recorrenciaId);
+  const lista = todas.length ? todas : [conta];
+  const atrasadas = lista.filter(c => statusContaInfo(c).chave === 'atrasado').length;
+  const pagas = lista.filter(c => c.status === 'pago').length;
+  const msg = `Excluir a ${ctx.rotuloSingular} "${conta.descricao}" por completo?\n\n`
+    + `Serão apagadas ${lista.length} parcela(s) (${atrasadas} em atraso, ${pagas} paga(s)) e ela deixará de se repetir todo mês.\n`
+    + 'Essa ação não pode ser desfeita.';
+  if (!confirmDialog(msg)) return;
+  lista.forEach(c => ctx.excluir(c.id));
+  toast(`${ctx.rotuloSingular === 'despesa' ? 'Despesa' : 'Conta'} excluída (${lista.length} parcela(s)).`, 'success');
+  Views.refreshCurrent();
 }
 
 // Modal com o detalhe de cada parcela atrasada de uma conta recorrente agrupada,
@@ -256,6 +277,8 @@ function abrirParcelasModal(itens, ctx) {
         closeModal();
         Views.refreshCurrent();
       });
+      const editParcelaBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Editar');
+      editParcelaBtn.addEventListener('click', () => { closeModal(); openContaModal(c.id, ctx); });
       const excluirBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Excluir');
       excluirBtn.addEventListener('click', () => {
         if (!confirmDialog(`Excluir a parcela com vencimento em ${formatDateBR(c.vencimento)}?`)) return;
@@ -268,7 +291,7 @@ function abrirParcelasModal(itens, ctx) {
       return el('div', { class: 'wa-client-row' }, [
         el('div', { class: 'info' }, [el('strong', {}, formatDateBR(c.vencimento)), el('span', {}, formatMoneyBR(c.valor))]),
         pill,
-        el('div', { style: 'display:flex;gap:6px;' }, [pagarBtn, excluirBtn]),
+        el('div', { style: 'display:flex;gap:6px;' }, [pagarBtn, editParcelaBtn, excluirBtn]),
       ]);
     });
   }
@@ -298,7 +321,7 @@ function openContaModal(contaId, ctx) {
   refs.descricao = el('input', { type: 'text', value: conta.descricao, required: '' });
   refs.categoria = el('select', {}, ctx.categorias.map(c => el('option', { value: c }, c)));
   refs.categoria.value = conta.categoria;
-  refs.valor = el('input', { type: 'number', min: '0', step: '0.01', value: conta.valor, required: '' });
+  refs.valor = el('input', { type: 'number', min: '0', step: '1', value: conta.valor, required: '' });
   refs.vencimento = el('input', { type: 'date', value: conta.vencimento, required: '' });
   refs.recorrente = el('input', { type: 'checkbox' });
   refs.recorrente.checked = !!conta.recorrente;

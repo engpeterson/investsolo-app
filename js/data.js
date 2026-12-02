@@ -8,8 +8,6 @@ const STORAGE_KEYS = {
   THEME: 'is_theme',
   SEEDED: 'is_seeded_v3',
   NOTIFS_VISTAS: 'is_notifs_vistas',
-  IA_CONFIG: 'is_ia_config',
-  IA_HISTORICO: 'is_ia_historico',
   CONFIG_AGENDA: 'is_config_agenda',
   CONTAS_PAGAR: 'is_contas_pagar',
   FINANCAS_PESSOAIS: 'is_financas_pessoais',
@@ -61,7 +59,8 @@ function formatDateBR(iso) {
 }
 
 function formatMoneyBR(v) {
-  return (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  // Sem centavos na tela (o valor exato continua guardado e é usado nas somas).
+  return (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 
 const DB = {
@@ -155,18 +154,10 @@ const DB = {
   getNotifsVistas() { return this._read(STORAGE_KEYS.NOTIFS_VISTAS, []); },
   setNotifsVistas(chaves) { this._write(STORAGE_KEYS.NOTIFS_VISTAS, chaves); },
 
-  // Configuração do Assistente de IA (chave de API etc). Fica só no navegador
-  // deste computador — nunca é enviada a nenhum lugar além da própria API de IA.
-  getIaConfig() { return this._read(STORAGE_KEYS.IA_CONFIG, { apiKey: '', modelo: 'claude-sonnet-4-5-20250929', incluirDados: true }); },
-  setIaConfig(cfg) { this._write(STORAGE_KEYS.IA_CONFIG, cfg); },
-
-  getIaHistorico() { return this._read(STORAGE_KEYS.IA_HISTORICO, []); },
-  setIaHistorico(msgs) { this._write(STORAGE_KEYS.IA_HISTORICO, msgs); },
-
-  // Regras de dias de trabalho da Agenda: nunca se trabalha domingo; sábado é
-  // opcional e começa desligado (não trabalha) até o usuário ligar na Agenda.
-  getConfigAgenda() { return this._read(STORAGE_KEYS.CONFIG_AGENDA, { trabalhaSabado: false }); },
-  setConfigAgenda(cfg) { this._write(STORAGE_KEYS.CONFIG_AGENDA, cfg); },
+  // Sábado e domingo vêm liberados para toda obra nova; quem decide se a obra trabalha
+  // nesses dias é a própria obra (caixas na tela da obra). Não há mais configuração
+  // geral na Agenda.
+  getConfigAgenda() { return { trabalhaSabado: true, trabalhaDomingo: true }; },
 
   getContasPagar() { return this._read(STORAGE_KEYS.CONTAS_PAGAR, []); },
   saveContasPagar(list) { this._write(STORAGE_KEYS.CONTAS_PAGAR, list); },

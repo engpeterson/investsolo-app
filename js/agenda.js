@@ -10,20 +10,9 @@ const Agenda = {
     const novoBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Novo serviço');
     novoBtn.addEventListener('click', () => openObraModal(null, { data: todayISO() }));
 
-    const cfg = DB.getConfigAgenda();
-    const sabadoCheck = el('input', { type: 'checkbox' });
-    sabadoCheck.checked = !!cfg.trabalhaSabado;
-    sabadoCheck.addEventListener('change', () => {
-      const c = DB.getConfigAgenda();
-      c.trabalhaSabado = sabadoCheck.checked;
-      DB.setConfigAgenda(c);
-      toast(sabadoCheck.checked ? 'Sábado liberado para agendamento de serviços.' : 'Sábado voltou a ficar bloqueado, igual domingo.', 'success');
-    });
-    const sabadoLabel = el('label', { class: 'field', style: 'flex-direction:row;align-items:center;gap:8px;margin:0;' }, [sabadoCheck, 'Trabalhamos aos sábados']);
-
     const header = el('div', { class: 'view-header' }, [
       el('h2', {}, 'Agenda'),
-      el('div', { class: 'view-actions', style: 'align-items:center;' }, [sabadoLabel, novoBtn]),
+      el('div', { class: 'view-actions', style: 'align-items:center;' }, [novoBtn]),
     ]);
     const calEl = el('div', { id: 'calendar-el' });
     container.append(header, calEl);
@@ -31,18 +20,27 @@ const Agenda = {
   },
 
   initCalendar(calEl) {
-    const obras = DB.getObras().filter(o => !o.arquivada);
+    // Obras finalizadas e arquivadas continuam aparecendo na Agenda (histórico dos serviços).
+    const obras = DB.getObras();
     // O FullCalendar trata o "end" de eventos allDay como exclusivo, então soma-se
     // 1 dia à data de término para a barra cobrir visualmente o último dia do serviço.
-    const events = obras.map(o => ({
-      id: o.id,
-      title: o.nomeObra,
-      start: o.dataExecucao,
-      end: addDaysISO(o.dataTerminoExecucao || o.dataExecucao, 1),
-      allDay: true,
-      color: PRIO_CORES[o.prioridade] || '#0A3D91',
-      extendedProps: { status: o.status },
-    }));
+    // Uma barra por trecho de dias seguidos de trabalho: dias em que a obra não
+    // trabalha (sábado/domingo desligados naquela obra) ficam sem barra.
+    const events = [];
+    obras.forEach(o => {
+      trechosDeTrabalhoDaObra(o).forEach((t, i) => {
+        events.push({
+          id: o.id,
+          groupId: o.id,
+          title: o.nomeObra,
+          start: t.inicio,
+          end: addDaysISO(t.fim, 1),
+          allDay: true,
+          color: PRIO_CORES[o.prioridade] || '#0A3D91',
+          extendedProps: { status: o.status, trecho: i },
+        });
+      });
+    });
 
     this.calendar = new FullCalendar.Calendar(calEl, {
       locale: 'pt-br',
@@ -56,18 +54,17 @@ const Agenda = {
       eventDrop: (info) => {
         const obra = DB.getObra(info.event.id);
         if (!obra) return;
-        // Arrastar o bloco inteiro (início e término) mantém a duração do serviço:
-        // desloca as duas datas pela mesma quantidade de dias.
-        const novaData = info.event.startStr.slice(0, 10);
+        // A obra pode estar desenhada em vários trechos; o deslocamento é medido pelo
+        // trecho arrastado e aplicado ao período inteiro, mantendo a duração do serviço.
+        const deslocamento = diasEntre(info.oldEvent.startStr.slice(0, 10), info.event.startStr.slice(0, 10));
         const anteriorInicio = obra.dataExecucao;
         const anteriorTermino = obra.dataTerminoExecucao || obra.dataExecucao;
-        const deslocamento = diasEntre(anteriorInicio, novaData);
-        const novoInicio = novaData;
+        const novoInicio = addDaysISO(anteriorInicio, deslocamento);
         const novoTermino = addDaysISO(anteriorTermino, deslocamento);
-        const diaBloqueado = primeiroDiaBloqueadoNoPeriodo(novoInicio, novoTermino, DB.getConfigAgenda());
+        const diaBloqueado = extremoBloqueadoDoPeriodo(novoInicio, novoTermino, configDiasDaObra(obra));
         if (diaBloqueado) {
           info.revert();
-          toast(`Não é possível reagendar para ${formatDateBR(diaBloqueado)} (${nomeDiaSemana(diaBloqueado)}) — não trabalhamos nesse dia.`, 'error');
+          toast(`Não é possível reagendar para ${formatDateBR(diaBloqueado)} (${nomeDiaSemana(diaBloqueado)}) — esta obra não trabalha nesse dia.`, 'error');
           return;
         }
         obra.dataExecucao = novoInicio;
@@ -75,13 +72,15 @@ const Agenda = {
         DB.upsertObra(obra);
         DB.addHistorico(obra.id, `Execução reagendada de ${formatDateBR(anteriorInicio)}–${formatDateBR(anteriorTermino)} para ${formatDateBR(obra.dataExecucao)}–${formatDateBR(obra.dataTerminoExecucao)}`);
         toast('Serviço reagendado.', 'success');
+        // Redesenha para todos os trechos da obra irem juntos para o novo período.
+        this.render(document.getElementById('view-agenda'));
       },
     });
     this.calendar.render();
   },
 
   showDayPanel(dateStr) {
-    const obras = DB.getObras().filter(o => !o.arquivada && o.dataExecucao <= dateStr && dateStr <= (o.dataTerminoExecucao || o.dataExecucao));
+    const obras = DB.getObras().filter(o => obraTrabalhaNoDia(o, dateStr));
     const rows = obras.length
       ? obras.map(o => {
           const row = el('div', { class: 'wa-client-row' }, [
@@ -95,10 +94,6 @@ const Agenda = {
 
     const novoBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Criar novo serviço nesta data');
     novoBtn.addEventListener('click', () => {
-      if (diaBloqueadoParaObra(dateStr, DB.getConfigAgenda())) {
-        toast(`Não é possível criar serviço em ${formatDateBR(dateStr)} (${nomeDiaSemana(dateStr)}) — não trabalhamos nesse dia.`, 'error');
-        return;
-      }
       closeModal();
       openObraModal(null, { data: dateStr });
     });

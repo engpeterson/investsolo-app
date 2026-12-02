@@ -12,7 +12,6 @@ const Views = {
   obras: ObrasView,
   relatorios: RelatoriosView,
   'contas-pagar': ContasPagarView,
-  ia: AssistenteIaView,
   usuarios: UsuariosView,
   refreshCurrent() {
     const view = this[AppState.currentView];
@@ -174,6 +173,19 @@ document.addEventListener('click', (e) => {
   if (wrap && panel && !wrap.contains(e.target)) panel.classList.add('hidden');
 });
 
+// Anexos antigos (PDF/fotos dentro do localStorage) são movidos para o IndexedDB,
+// liberando espaço; depois a tela atual é redesenhada. Começa antes do boot() para
+// rodar mesmo que o armazenamento esteja tão cheio que o boot falhe.
+// O Assistente de IA foi removido do app: apaga do navegador a chave de API e o
+// histórico de conversa que ele guardava (libera espaço e não deixa a chave solta).
+['is_ia_config', 'is_ia_historico'].forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* ignora */ } });
+
+const migracaoAnexos = Anexos.migrarLegados();
+
 seedDatabase();
 seedFinancasPessoaisSeNecessario();
 boot();
+
+migracaoAnexos
+  .then((n) => { if (n > 0 && Auth.getCurrentUser()) Views.refreshCurrent(); })
+  .catch((e) => console.warn('Migração de anexos falhou', e));

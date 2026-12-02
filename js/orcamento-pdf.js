@@ -9,15 +9,6 @@ function parseValorBR(s) {
   return Number(String(s).replace(/\./g, '').replace(',', '.')) || 0;
 }
 
-function uint8ToBase64(bytes) {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
 // O pdf.js entrega o texto de cada página como uma lista de fragmentos posicionados,
 // sem quebras de linha. Reconstrói as linhas comparando a posição vertical (Y) de
 // cada fragmento — essencial para os rótulos (ex.: "A/C –", "VALOR DA EXECUÇÃO")
@@ -131,7 +122,7 @@ function encontrarOuCriarCliente(dados, nomeArquivo, refProposta) {
   return { cliente: null, criado: false };
 }
 
-function criarObraDeOrcamento(dados, nomeArquivo, dataURL) {
+function criarObraDeOrcamento(dados, nomeArquivo, anexo) {
   const refProposta = dados.numeroProposta ? ` (Proposta nº ${dados.numeroProposta})` : '';
   const { cliente, criado } = encontrarOuCriarCliente(dados, nomeArquivo, refProposta);
 
@@ -176,7 +167,7 @@ function criarObraDeOrcamento(dados, nomeArquivo, dataURL) {
     prazoRelatorio: dados.prazoDias ? addDaysISO(todayISO(), dados.prazoDias) : '',
     status: 'agendados',
     observacoes: obs.join(' '),
-    anexos: dataURL ? [{ nome: nomeArquivo, tipo: 'application/pdf', dataURL }] : [],
+    anexos: anexo ? [anexo] : [],
     historico,
   };
   DB.upsertObra(obra);
@@ -201,16 +192,20 @@ async function extrairTextoDoPdf(bytes) {
   }
 }
 
-// Grava a obra. O navegador guarda tudo no localStorage (limite de ~5 MB); como o
-// PDF é anexado dentro da obra, depois de alguns orçamentos o espaço pode acabar.
-// Nesse caso grava a obra sem o anexo, em vez de perder o cadastro.
-function gravarObraDoOrcamento(dados, nomeArquivo, dataURL) {
+// Guarda o PDF no IndexedDB (sem limite de 5 MB do localStorage) e cria a obra com
+// o anexo. Se o PDF não puder ser guardado, a obra é criada mesmo assim, sem anexo.
+async function gravarObraDoOrcamento(dados, nomeArquivo, file) {
+  let anexo = null;
   try {
-    return { obra: criarObraDeOrcamento(dados, nomeArquivo, dataURL), semAnexo: false };
+    anexo = await Anexos.criarDeArquivo(file);
   } catch (err) {
-    console.error('Erro gravando obra com anexo', err);
-    const obra = criarObraDeOrcamento(dados, nomeArquivo, null);
-    return { obra, semAnexo: true };
+    console.error('Erro guardando o PDF do orçamento', err);
+  }
+  try {
+    return { obra: criarObraDeOrcamento(dados, nomeArquivo, anexo), semAnexo: !anexo };
+  } catch (err) {
+    if (anexo) Anexos.remover(anexo.id);
+    throw err;
   }
 }
 
@@ -228,19 +223,18 @@ async function handleOrcamentoFile(file) {
   try {
     const arrayBuffer = await file.arrayBuffer();
     const bytes = new Uint8Array(arrayBuffer);
-    const dataURL = `data:application/pdf;base64,${uint8ToBase64(bytes)}`;
 
     const texto = await extrairTextoDoPdf(bytes);
     const leu = texto !== null && texto.trim().length > 0;
     const dados = leu ? parseOrcamentoText(texto) : {};
 
-    const { obra, semAnexo } = gravarObraDoOrcamento(dados, file.name, dataURL);
+    const { obra, semAnexo } = await gravarObraDoOrcamento(dados, file.name, file);
 
     const camposLidos = ['clienteTexto', 'cidade', 'tipoSondagem', 'quantidadePontos', 'valorPrevisto', 'prazoDias'].filter(k => dados[k]).length;
     if (!leu) {
       toast('Não consegui ler o texto deste PDF (pode ser imagem escaneada). A obra foi criada em "Agendados" com o PDF anexado — preencha os dados manualmente.', 'info');
     } else if (semAnexo) {
-      toast('Obra criada com os dados do orçamento, mas SEM o PDF anexado: o armazenamento do navegador está cheio. Exclua anexos antigos de obras para liberar espaço.', 'info');
+      toast('Obra criada com os dados do orçamento, mas SEM o PDF anexado: o navegador não conseguiu guardar o arquivo. Anexe o PDF manualmente na aba Anexos da obra.', 'info');
     } else if (camposLidos < 3) {
       toast('Obra criada, mas poucos dados foram reconhecidos no PDF. Revise e complete.', 'info');
     } else {
@@ -251,7 +245,10 @@ async function handleOrcamentoFile(file) {
     openObraModal(obra.id);
   } catch (err) {
     console.error('Erro ao processar orçamento em PDF', err);
-    toast('Não foi possível criar a obra a partir deste PDF (' + (err && err.message ? err.message : 'erro desconhecido') + ').', 'error');
+    const cheio = err && (err.name === 'QuotaExceededError' || /quota/i.test(err.message || ''));
+    toast(cheio
+      ? 'O armazenamento do navegador está cheio e não foi possível criar a obra. Recarregue a página (Ctrl+F5) para liberar espaço e tente de novo.'
+      : 'Não foi possível criar a obra a partir deste PDF (' + (err && err.message ? err.message : 'erro desconhecido') + ').', 'error');
   }
 }
 

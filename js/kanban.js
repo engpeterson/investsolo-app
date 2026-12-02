@@ -129,6 +129,11 @@ function createCardEl(obra) {
 
 function novaObraVazia(prefill) {
   const clientes = DB.getClientes();
+  const diasPadrao = DB.getConfigAgenda();
+  // Criar obra clicando num sábado/domingo da Agenda: a obra já nasce trabalhando nesse dia.
+  const dowPrefill = prefill?.data ? new Date(prefill.data + 'T00:00:00').getDay() : -1;
+  if (dowPrefill === 6) diasPadrao.trabalhaSabado = true;
+  if (dowPrefill === 0) diasPadrao.trabalhaDomingo = true;
   return {
     id: null,
     nomeObra: '',
@@ -139,6 +144,8 @@ function novaObraVazia(prefill) {
     quantidadePontos: '', tipoSondagem: TIPOS_SONDAGEM[0],
     dataExecucao: prefill?.data || todayISO(),
     dataTerminoExecucao: prefill?.data || todayISO(),
+    trabalhaSabado: diasPadrao.trabalhaSabado,
+    trabalhaDomingo: diasPadrao.trabalhaDomingo,
     prazoRelatorio: '',
     status: prefill?.status || 'agendados',
     prioridade: 'Média',
@@ -241,12 +248,21 @@ function openObraModal(obraId, prefill) {
       refs.dataTerminoExecucao.value = refs.dataExecucao.value;
     }
   });
+  const diasObra = configDiasDaObra(obra);
+  refs.trabalhaSabado = el('input', { type: 'checkbox' });
+  refs.trabalhaSabado.checked = diasObra.trabalhaSabado;
+  refs.trabalhaDomingo = el('input', { type: 'checkbox' });
+  refs.trabalhaDomingo.checked = diasObra.trabalhaDomingo;
+  const diasTrabalhoRow = el('div', { class: 'col-2', style: 'display:flex;gap:20px;align-items:center;flex-wrap:wrap;' }, [
+    el('label', { style: 'display:flex;align-items:center;gap:8px;' }, [refs.trabalhaSabado, 'Esta obra trabalha aos sábados']),
+    el('label', { style: 'display:flex;align-items:center;gap:8px;' }, [refs.trabalhaDomingo, 'Esta obra trabalha aos domingos']),
+  ]);
   refs.prazoRelatorio = el('input', { type: 'date', value: obra.prazoRelatorio });
   refs.status = el('select', {}, COLUNAS.map(c => el('option', { value: c.id }, c.label)));
   refs.status.value = obra.status;
   refs.prioridade = el('select', {}, PRIORIDADES.map(p => el('option', { value: p }, p)));
   refs.prioridade.value = obra.prioridade;
-  refs.valorPrevisto = el('input', { type: 'number', min: '0', step: '0.01', value: obra.valorPrevisto });
+  refs.valorPrevisto = el('input', { type: 'number', min: '0', step: '1', value: obra.valorPrevisto });
   refs.dataVencimentoCobranca = el('input', { type: 'date', value: obra.dataVencimentoCobranca });
   refs.observacoes = el('textarea', { rows: '3' }, obra.observacoes || '');
   refs.mensagemEnviada = el('input', { type: 'checkbox' });
@@ -287,6 +303,7 @@ function openObraModal(obraId, prefill) {
       field('Tipo de sondagem', refs.tipoSondagem),
       field('Data de execução', refs.dataExecucao),
       field('Data de término da execução', refs.dataTerminoExecucao),
+      diasTrabalhoRow,
       field('Prazo do relatório', refs.prazoRelatorio),
       field('Status', refs.status),
       field('Prioridade', refs.prioridade),
@@ -330,16 +347,32 @@ function openObraModal(obraId, prefill) {
   ]);
 
   // ---- Anexos tab ----
+  // Os arquivos ficam no IndexedDB (ver anexos.js); a obra guarda só nome/tipo/tamanho.
   const anexos = [...(obra.anexos || [])];
+  const anexosNovos = [];      // ids adicionados nesta edição (descartados se cancelar)
+  const anexosRemovidos = [];  // ids removidos nesta edição (apagados só ao salvar)
   const anexosList = el('div', { class: 'attach-list' });
   function renderAnexos() {
     anexosList.innerHTML = '';
     anexos.forEach((a, idx) => {
       const chip = el('div', { class: 'attach-chip' });
-      if (a.tipo && a.tipo.startsWith('image/')) chip.appendChild(el('img', { src: a.dataURL }));
-      chip.appendChild(el('span', {}, a.nome));
-      const rm = el('button', { class: 'icon-btn', type: 'button' }, '×');
-      rm.addEventListener('click', () => { anexos.splice(idx, 1); renderAnexos(); });
+      if (a.tipo && a.tipo.startsWith('image/')) {
+        const img = el('img', {});
+        chip.appendChild(img);
+        Anexos.urlDe(a).then((u) => { if (u) img.src = u; });
+      }
+      const nome = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Abrir anexo' }, a.nome);
+      nome.addEventListener('click', () => Anexos.abrir(a));
+      chip.appendChild(nome);
+      const rm = el('button', { class: 'icon-btn', type: 'button', title: 'Remover anexo' }, '×');
+      rm.addEventListener('click', () => {
+        anexos.splice(idx, 1);
+        if (a.id) {
+          const iNovo = anexosNovos.indexOf(a.id);
+          if (iNovo >= 0) { anexosNovos.splice(iNovo, 1); Anexos.remover(a.id); } else anexosRemovidos.push(a.id);
+        }
+        renderAnexos();
+      });
       chip.appendChild(rm);
       anexosList.appendChild(chip);
     });
@@ -347,16 +380,20 @@ function openObraModal(obraId, prefill) {
   }
   renderAnexos();
   const fileInput = el('input', { type: 'file', multiple: '', accept: 'image/*,.pdf' });
-  fileInput.addEventListener('change', () => {
-    [...fileInput.files].forEach(file => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        anexos.push({ nome: file.name, tipo: file.type, dataURL: reader.result });
-        renderAnexos();
-      };
-      reader.readAsDataURL(file);
-    });
+  fileInput.addEventListener('change', async () => {
+    const arquivos = [...fileInput.files];
     fileInput.value = '';
+    for (const file of arquivos) {
+      try {
+        const meta = await Anexos.criarDeArquivo(file);
+        anexos.push(meta);
+        anexosNovos.push(meta.id);
+      } catch (err) {
+        console.error('Erro guardando anexo', err);
+        toast(`Não foi possível guardar "${file.name}" (${err && err.message ? err.message : 'erro desconhecido'}).`, 'error');
+      }
+    }
+    renderAnexos();
   });
   const anexosPane = el('div', { class: 'tab-pane', 'data-pane': 'anexos' }, [anexosList, el('div', { style: 'margin-top:10px;' }, fileInput)]);
 
@@ -422,6 +459,8 @@ function openObraModal(obraId, prefill) {
   excluirBtn.style.marginRight = isNew ? '' : '8px';
   excluirBtn.addEventListener('click', () => {
     if (!confirmDialog('Tem certeza que deseja excluir esta obra? Essa ação não pode ser desfeita.')) return;
+    (obra.anexos || []).forEach((a) => { if (a.id) Anexos.remover(a.id); });
+    anexosNovos.forEach((id) => Anexos.remover(id));
     DB.deleteObra(obraId);
     closeModal();
     toast('Obra excluída.', 'success');
@@ -436,7 +475,7 @@ function openObraModal(obraId, prefill) {
     closeModal();
   });
 
-  const cancelarBtn = el('button', { class: 'btn btn-ghost', type: 'button', onclick: closeModal }, 'Cancelar');
+  const cancelarBtn = el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { anexosNovos.forEach((id) => Anexos.remover(id)); closeModal(); } }, 'Cancelar');
   const salvarBtn = el('button', { class: 'btn btn-primary', type: 'button' }, isNew ? 'Criar obra' : 'Salvar alterações');
   salvarBtn.addEventListener('click', () => {
     if (!refs.nomeObra.value.trim()) { toast('Informe o nome da obra.', 'error'); return; }
@@ -446,9 +485,9 @@ function openObraModal(obraId, prefill) {
       toast('A data de término da execução não pode ser antes da data de execução.', 'error');
       return;
     }
-    const diaBloqueado = primeiroDiaBloqueadoNoPeriodo(refs.dataExecucao.value, refs.dataTerminoExecucao.value, DB.getConfigAgenda());
+    const diaBloqueado = extremoBloqueadoDoPeriodo(refs.dataExecucao.value, refs.dataTerminoExecucao.value, { trabalhaSabado: refs.trabalhaSabado.checked, trabalhaDomingo: refs.trabalhaDomingo.checked });
     if (diaBloqueado) {
-      toast(`Não é possível agendar para ${formatDateBR(diaBloqueado)} (${nomeDiaSemana(diaBloqueado)}) — não trabalhamos nesse dia.`, 'error');
+      toast(`Não é possível agendar para ${formatDateBR(diaBloqueado)} (${nomeDiaSemana(diaBloqueado)}) — esta obra não trabalha nesse dia. O primeiro e o último dia do serviço precisam ser dias de trabalho (ajuste as opções de sábado/domingo da obra).`, 'error');
       return;
     }
     const atualizado = {
@@ -465,6 +504,8 @@ function openObraModal(obraId, prefill) {
       tipoSondagem: refs.tipoSondagem.value,
       dataExecucao: refs.dataExecucao.value,
       dataTerminoExecucao: refs.dataTerminoExecucao.value,
+      trabalhaSabado: refs.trabalhaSabado.checked,
+      trabalhaDomingo: refs.trabalhaDomingo.checked,
       prazoRelatorio: refs.prazoRelatorio.value,
       status: refs.status.value,
       prioridade: refs.prioridade.value,
@@ -477,7 +518,14 @@ function openObraModal(obraId, prefill) {
       anexos, checklist, comentarios,
       historico: obra.historico || [],
     };
-    DB.upsertObra(atualizado);
+    try {
+      DB.upsertObra(atualizado);
+    } catch (err) {
+      console.error('Erro salvando obra', err);
+      toast('Não foi possível salvar: o armazenamento do navegador está cheio. Exclua dados antigos e tente novamente.', 'error');
+      return;
+    }
+    anexosRemovidos.forEach((id) => Anexos.remover(id));
     DB.addHistorico(atualizado.id, isNew ? 'Obra criada' : 'Detalhes atualizados');
     closeModal();
     toast(isNew ? 'Obra criada com sucesso.' : 'Alterações salvas.', 'success');

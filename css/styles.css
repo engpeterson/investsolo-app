@@ -356,3 +356,7 @@ input, select, textarea { font-family: inherit; }
   .content { padding: 12px; }
   .kanban-col { width: 220px; }
 }
+
+/* ===== Status da nuvem ===== */
+.nuvem-status { position: fixed; right: 14px; bottom: 12px; z-index: 50; font-size: 12px; padding: 5px 10px; border-radius: 999px; background: var(--surface, #fff); color: var(--text-muted, #666); border: 1px solid var(--border, #ddd); box-shadow: 0 2px 6px rgba(0,0,0,.08); pointer-events: none; }
+.nuvem-status[data-estado="erro"] { color: #fff; background: #C0392B; border-color: #C0392B; }

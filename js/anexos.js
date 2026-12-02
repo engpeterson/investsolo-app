@@ -1,4 +1,4 @@
-/* InvestSolo — Armazenamento de anexos (PDFs e fotos) no IndexedDB do navegador.
+/* InvestSolo — Armazenamento de anexos (PDFs e fotos): nuvem (Supabase Storage) ou IndexedDB do navegador.
  *
  * O localStorage tem limite de ~5 MB para o app inteiro; guardar PDFs/fotos dentro
  * das obras o enchia rapidamente (erro "exceeded the quota"). Os arquivos agora ficam
@@ -33,11 +33,21 @@ const Anexos = {
     });
   },
 
-  salvar(id, blob) { return this._tx('readwrite', (s) => s.put(blob, id)); },
-  async obter(id) { return (await this._tx('readonly', (s) => s.get(id))) || null; },
+  // Com a nuvem ligada, os arquivos vão para o Supabase Storage (aparecem em qualquer
+  // computador). O IndexedDB fica só para ler anexos antigos na migração.
+  salvar(id, blob) {
+    if (Nuvem.sb) return Nuvem.anexoEnviar(id, blob);
+    return this._tx('readwrite', (s) => s.put(blob, id));
+  },
+  async obter(id) {
+    if (Nuvem.sb) return (await Nuvem.anexoBaixar(id)) || (await this.obterLocal(id).catch(() => null));
+    return this.obterLocal(id);
+  },
+  async obterLocal(id) { return (await this._tx('readonly', (s) => s.get(id))) || null; },
   async remover(id) {
     const url = this._urls.get(id);
     if (url) { URL.revokeObjectURL(url); this._urls.delete(id); }
+    if (Nuvem.sb) { await Nuvem.anexoRemover(id); return; }
     try { await this._tx('readwrite', (s) => s.delete(id)); } catch (e) { console.warn('Falha removendo anexo', id, e); }
   },
 
@@ -65,7 +75,7 @@ const Anexos = {
     const url = await this.urlDe(anexo);
     if (!url) {
       if (aba) aba.close();
-      toast('Arquivo do anexo não encontrado neste navegador.', 'error');
+      toast('Arquivo do anexo não encontrado.', 'error');
       return;
     }
     if (aba) { aba.location.href = url; return; }

@@ -1,9 +1,11 @@
-/* InvestSolo — Configuração de Usuários (criar usuário, definir senha, permissões) */
+/* InvestSolo — Configuração de Usuários (criar login na nuvem, perfil e permissões).
+ * A senha fica no Supabase: o administrador define a senha inicial ao criar o usuário;
+ * depois, cada pessoa só consegue trocar a própria senha. */
 
 function openUsuarioModal(userId) {
   const isNew = !userId;
   const original = isNew
-    ? { id: null, nome: '', email: '', perfil: 'Administrativo', senha: '' }
+    ? { id: null, nome: '', email: '', perfil: 'Administrativo' }
     : DB.getUser(userId);
   if (!original) { toast('Usuário não encontrado.', 'error'); return; }
   const u = { ...original };
@@ -12,8 +14,15 @@ function openUsuarioModal(userId) {
     nome: el('input', { type: 'text', value: u.nome, required: '' }),
     email: el('input', { type: 'email', value: u.email }),
     perfil: el('select', {}, PERFIS.map(p => el('option', { value: p }, p))),
-    senha: el('input', { type: 'text', value: '', placeholder: isNew ? 'Defina uma senha' : 'Deixe em branco para manter a atual' }),
+    senha: el('input', { type: 'text', value: '', autocomplete: 'new-password', placeholder: isNew ? 'Senha inicial (mínimo 6 caracteres)' : 'Nova senha (deixe em branco para manter)' }),
   };
+  const ehEu = !isNew && Auth.getCurrentUser() && Auth.getCurrentUser().id === userId;
+  const precisaLogin = isNew || !u.email; // usuário antigo sem e-mail ainda não tem login
+  if (!precisaLogin) refs.email.disabled = true; // o e-mail é o login: para mudar, crie outro usuário
+  if (!precisaLogin && !ehEu) {
+    refs.senha.disabled = true;
+    refs.senha.placeholder = 'Só a própria pessoa troca a senha (entrando com o login dela)';
+  }
   refs.perfil.value = u.perfil;
 
   const body = el('div', { class: 'form-grid' }, [
@@ -39,15 +48,34 @@ function openUsuarioModal(userId) {
 
   const cancelarBtn = el('button', { class: 'btn btn-ghost', type: 'button', onclick: closeModal }, 'Cancelar');
   const salvarBtn = el('button', { class: 'btn btn-primary', type: 'button' }, isNew ? 'Criar usuário' : 'Salvar alterações');
-  salvarBtn.addEventListener('click', () => {
+  salvarBtn.addEventListener('click', async () => {
+    const email = refs.email.value.trim().toLowerCase();
+    const senha = refs.senha.value.trim();
     if (!refs.nome.value.trim()) { toast('Informe o nome do usuário.', 'error'); return; }
-    if (isNew && !refs.senha.value.trim()) { toast('Defina uma senha para o novo usuário.', 'error'); return; }
+    if (precisaLogin && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Informe um e-mail válido: ele é o login.', 'error'); return; }
+    if (precisaLogin && DB.getUsers().some(x => x.id !== userId && (x.email || '').toLowerCase() === email)) { toast('Já existe um usuário com este e-mail.', 'error'); return; }
+    if (precisaLogin && senha.length < 6) { toast('Defina uma senha inicial com pelo menos 6 caracteres.', 'error'); return; }
+    if (ehEu && senha && senha.length < 6) { toast('A nova senha precisa ter pelo menos 6 caracteres.', 'error'); return; }
+
+    salvarBtn.disabled = true;
+    try {
+      if (precisaLogin) {
+        const r = await Nuvem.criarLogin(email, senha);
+        if (!r.ok) { toast(`Não foi possível criar o login: ${r.msg}`, 'error'); return; }
+        if (r.jaExistia) toast('Este e-mail já tinha login; a senha dele continua a mesma de antes.', 'info');
+      } else if (ehEu && senha) {
+        const r = await Nuvem.trocarMinhaSenha(senha);
+        if (!r.ok) { toast(`Não foi possível trocar a senha: ${r.msg}`, 'error'); return; }
+        toast('Sua senha foi trocada.', 'success');
+      }
+    } finally {
+      salvarBtn.disabled = false;
+    }
     const atualizado = {
       id: userId || uid('usr'),
       nome: refs.nome.value.trim(),
-      email: refs.email.value.trim(),
+      email: precisaLogin ? email : u.email,
       perfil: refs.perfil.value,
-      senha: refs.senha.value.trim() || u.senha,
     };
     DB.upsertUser(atualizado);
     if (currentUser && currentUser.id === atualizado.id) {

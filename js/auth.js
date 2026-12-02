@@ -1,4 +1,6 @@
-/* InvestSolo — autenticação mock (login local, sem backend) */
+/* InvestSolo — autenticação (login com e-mail e senha pelo Supabase).
+ * A senha fica só no Supabase; a lista de Usuários do app guarda nome, e-mail e perfil.
+ * Só entra quem tem login no Supabase E está cadastrado em Usuários. */
 
 const PERFIS = ['Administrador', 'Administrativo', 'Campo', 'Financeiro'];
 
@@ -12,16 +14,36 @@ const PERMISSOES = {
 const Auth = {
   getCurrentUser() { return DB.getCurrentUser(); },
 
-  login(userId, senha) {
-    const user = DB.getUsers().find(u => u.id === userId);
-    if (!user) return { ok: false, msg: 'Usuário não encontrado.' };
-    if (user.senha !== senha) return { ok: false, msg: 'Senha incorreta.' };
-    DB.setCurrentUser({ id: user.id, nome: user.nome, email: user.email, perfil: user.perfil });
+  async login(email, senha) {
+    email = (email || '').trim().toLowerCase();
+    if (!Nuvem.sb) return { ok: false, msg: 'A nuvem não está configurada (js/config.js).' };
+    const r = await Nuvem.entrar(email, senha);
+    if (!r.ok) return r;
+
+    try {
+      const linhas = await Nuvem.carregarTudo();
+      if (linhas === 0) {
+        await MigracaoNuvem.executar(email);
+        await Nuvem.carregarTudo();
+      }
+    } catch (e) {
+      await Nuvem.sair();
+      return { ok: false, msg: `Entrou, mas não conseguiu carregar os dados: ${e.message || e}` };
+    }
+
+    const perfil = DB.getUsers().find(u => (u.email || '').trim().toLowerCase() === email);
+    if (!perfil) {
+      await Nuvem.sair();
+      return { ok: false, msg: 'Este e-mail não está cadastrado em Usuários. Peça ao administrador para cadastrar você.' };
+    }
+    DB.setCurrentUser({ id: perfil.id, nome: perfil.nome, email: perfil.email, perfil: perfil.perfil });
+    try { localStorage.setItem('is_ultimo_email', email); } catch (e) { /* ignora */ }
     return { ok: true };
   },
 
-  logout() {
+  async logout() {
     DB.clearCurrentUser();
+    await Nuvem.sair();
   },
 
   can(secao) {

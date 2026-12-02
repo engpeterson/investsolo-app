@@ -1,4 +1,4 @@
-/* InvestSolo — camada de dados (localStorage) */
+/* InvestSolo — camada de dados (nuvem Supabase via nuvem.js; tema e preferências no localStorage) */
 
 const STORAGE_KEYS = {
   USERS: 'is_users',
@@ -65,6 +65,7 @@ function formatMoneyBR(v) {
 
 const DB = {
   _read(key, fallback) {
+    if (Nuvem.sb && NUVEM_CHAVES.includes(key)) return Nuvem.ler(key, fallback);
     try {
       const raw = localStorage.getItem(key);
       return raw ? JSON.parse(raw) : fallback;
@@ -74,6 +75,7 @@ const DB = {
     }
   },
   _write(key, value) {
+    if (Nuvem.sb && NUVEM_CHAVES.includes(key)) { Nuvem.gravar(key, value); return; }
     localStorage.setItem(key, JSON.stringify(value));
   },
 

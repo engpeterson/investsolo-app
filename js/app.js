@@ -91,10 +91,11 @@ function marcarNotificacoesComoVistas() {
   renderNotifications();
 }
 
-function populateLoginUsers() {
-  const sel = document.getElementById('login-user');
-  sel.innerHTML = '';
-  DB.getUsers().forEach(u => sel.appendChild(el('option', { value: u.id }, `${u.nome} (${u.perfil})`)));
+function prepararTelaLogin() {
+  const campo = document.getElementById('login-email');
+  try { if (!campo.value) campo.value = localStorage.getItem('is_ultimo_email') || ''; } catch (e) { /* ignora */ }
+  const aviso = document.getElementById('login-aviso');
+  if (aviso) aviso.classList.toggle('hidden', Nuvem.configurada());
 }
 
 function boot() {
@@ -105,8 +106,10 @@ function boot() {
   if (!user) {
     loginScreen.classList.remove('hidden');
     appShell.classList.add('hidden');
-    populateLoginUsers();
+    prepararTelaLogin();
     applyTheme(DB.getTheme());
+    const st = document.getElementById('nuvem-status');
+    if (st) st.classList.add('hidden');
     return;
   }
 
@@ -128,19 +131,41 @@ function boot() {
   renderNotifications();
 }
 
-document.getElementById('login-form').addEventListener('submit', (e) => {
+document.getElementById('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const userId = document.getElementById('login-user').value;
+  const botao = e.target.querySelector('button[type=submit]');
+  const email = document.getElementById('login-email').value;
   const senha = document.getElementById('login-senha').value;
-  const res = Auth.login(userId, senha);
-  if (!res.ok) { toast(res.msg, 'error'); return; }
-  document.getElementById('login-senha').value = '';
-  boot();
+  botao.disabled = true;
+  const textoOriginal = botao.textContent;
+  botao.textContent = 'Entrando…';
+  try {
+    const res = await Auth.login(email, senha);
+    if (!res.ok) { toast(res.msg, 'error'); return; }
+    document.getElementById('login-senha').value = '';
+    boot();
+    Nuvem.iniciarSync();
+    Nuvem._status('ok');
+  } catch (err) {
+    toast(`Erro ao entrar: ${err.message || err}`, 'error');
+  } finally {
+    botao.disabled = false;
+    botao.textContent = textoOriginal;
+  }
 });
 
-document.getElementById('logout-btn').addEventListener('click', () => {
-  Auth.logout();
+document.getElementById('logout-btn').addEventListener('click', async () => {
+  if (Nuvem.pendentes.size) {
+    try { await Nuvem.flush(); } catch (e) {
+      if (!window.confirm('Algumas alterações ainda não foram salvas na nuvem (sem conexão). Sair mesmo assim?')) return;
+    }
+  }
+  await Auth.logout();
   location.reload();
+});
+
+window.addEventListener('beforeunload', (e) => {
+  if (Nuvem.pendentes.size || Nuvem._salvando) { e.preventDefault(); e.returnValue = ''; }
 });
 
 document.getElementById('theme-toggle').addEventListener('click', () => {
@@ -173,19 +198,28 @@ document.addEventListener('click', (e) => {
   if (wrap && panel && !wrap.contains(e.target)) panel.classList.add('hidden');
 });
 
-// Anexos antigos (PDF/fotos dentro do localStorage) são movidos para o IndexedDB,
-// liberando espaço; depois a tela atual é redesenhada. Começa antes do boot() para
-// rodar mesmo que o armazenamento esteja tão cheio que o boot falhe.
 // O Assistente de IA foi removido do app: apaga do navegador a chave de API e o
 // histórico de conversa que ele guardava (libera espaço e não deixa a chave solta).
 ['is_ia_config', 'is_ia_historico'].forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* ignora */ } });
 
-const migracaoAnexos = Anexos.migrarLegados();
-
-seedDatabase();
-seedFinancasPessoaisSeNecessario();
-boot();
-
-migracaoAnexos
-  .then((n) => { if (n > 0 && Auth.getCurrentUser()) Views.refreshCurrent(); })
-  .catch((e) => console.warn('Migração de anexos falhou', e));
+// Início: com a nuvem configurada, os dados vêm do Supabase depois do login.
+// Se a janela foi só recarregada (sessão ainda aberta), recarrega os dados e segue.
+(async function iniciar() {
+  Nuvem.init();
+  if (!Nuvem.sb) { DB.clearCurrentUser(); boot(); return; }
+  const sessao = await Nuvem.sessao().catch(() => null);
+  if (sessao && DB.getCurrentUser()) {
+    try {
+      await Nuvem.carregarTudo();
+      boot();
+      Nuvem.iniciarSync();
+      Nuvem._status('ok');
+      return;
+    } catch (e) {
+      console.warn('Falha recarregando dados da nuvem', e);
+    }
+  }
+  DB.clearCurrentUser();
+  if (sessao) await Nuvem.sb.auth.signOut().catch(() => {});
+  boot();
+})();

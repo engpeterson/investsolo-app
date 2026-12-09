@@ -5,10 +5,10 @@
 const PERFIS = ['Administrador', 'Administrativo', 'Campo', 'Financeiro'];
 
 const PERMISSOES = {
-  Administrador: ['dashboard', 'agenda', 'clientes', 'obras', 'relatorios', 'usuarios', 'contas-pagar'],
-  Administrativo: ['dashboard', 'agenda', 'clientes', 'obras', 'relatorios'],
+  Administrador: ['dashboard', 'agenda', 'clientes', 'obras', 'relatorios', 'usuarios', 'contas-pagar', 'dias-trabalhados'],
+  Administrativo: ['dashboard', 'agenda', 'clientes', 'obras', 'relatorios', 'dias-trabalhados'],
   Campo: ['dashboard', 'agenda', 'obras'],
-  Financeiro: ['dashboard', 'clientes', 'obras', 'relatorios', 'contas-pagar'],
+  Financeiro: ['dashboard', 'clientes', 'obras', 'relatorios', 'contas-pagar', 'dias-trabalhados'],
 };
 
 const Auth = {

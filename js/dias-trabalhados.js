@@ -1,0 +1,295 @@
+/* InvestSolo — Dias trabalhados dos funcionários (folha de ponto no formato da planilha da empresa)
+ *
+ * Cada funcionário tem uma folha por período (datas de início e fim escolhidas pelo usuário)
+ * com linhas: DATA | VALORES | EMPRESA. Faltas, descontos (ex.: transporte, adiantamento) e
+ * dias especiais (sábado, feriado) ficam destacados em amarelo; o total aparece no rodapé.
+ */
+
+const ICON_PONTO = '<svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg>';
+
+const TIPOS_PONTO = [
+  { id: 'dia', label: 'Dia trabalhado' },
+  { id: 'falta', label: 'Falta' },
+  { id: 'desconto', label: 'Desconto (transporte, adiantamento...)' },
+  { id: 'acrescimo', label: 'Acréscimo / extra' },
+];
+
+// ---- datas (sempre em AAAA-MM-DD, sem depender de fuso) ----
+function addMesesISO(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const total = (y * 12 + (m - 1)) + n;
+  const ny = Math.floor(total / 12);
+  const nm = (total % 12) + 1;
+  const ultimo = new Date(ny, nm, 0).getDate();
+  const p = (v) => String(v).padStart(2, '0');
+  return `${ny}-${p(nm)}-${p(Math.min(d, ultimo))}`;
+}
+
+// Período padrão, como na planilha da empresa: do dia 21 ao dia 20 do mês seguinte.
+function periodoPadraoPonto() {
+  const hoje = todayISO();
+  const dia = Number(hoje.slice(8, 10));
+  const base = dia >= 21 ? hoje.slice(0, 8) + '21' : addMesesISO(hoje.slice(0, 8) + '21', -1);
+  return { inicio: base, fim: addMesesISO(base, 1).slice(0, 8) + '20' };
+}
+
+function fmtValorPonto(v) {
+  const n = Number(v) || 0;
+  return n === 0 ? 'R$ -' : formatMoneyBR(n);
+}
+
+// Funcionários iniciais da folha. Os ids são fixos de propósito: se dois computadores
+// criarem a lista ao mesmo tempo (nuvem ainda vazia), a mesclagem por id os junta em vez
+// de duplicar. Só primeiros nomes; o nome completo é preenchido na própria tela.
+const FUNCIONARIOS_PONTO_INICIAIS = ['Edmilson', 'Regis', 'Oséias', 'Kleber', 'Marco'];
+function garantirFuncionariosPonto() {
+  const atual = DB.getFuncionariosPonto();
+  if (atual.length) return atual;
+  const lista = FUNCIONARIOS_PONTO_INICIAIS.map(nome => ({
+    id: 'fnc-' + nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+    nome, nomeCompleto: '', diaria: 200,
+  }));
+  DB.saveFuncionariosPonto(lista);
+  return lista;
+}
+
+const DiasTrabalhadosView = {
+  funcionarioId: null,
+  periodo: null,
+
+  _periodo() {
+    if (!this.periodo) {
+      const salvo = DB._read(STORAGE_KEYS.PONTO_PERIODO, null);
+      this.periodo = salvo && salvo.inicio && salvo.fim ? salvo : periodoPadraoPonto();
+    }
+    return this.periodo;
+  },
+  _setPeriodo(inicio, fim) {
+    this.periodo = { inicio, fim };
+    DB._write(STORAGE_KEYS.PONTO_PERIODO, this.periodo);
+  },
+
+  render(container) {
+    container.innerHTML = '';
+    const funcionarios = garantirFuncionariosPonto();
+    if (!funcionarios.some(f => f.id === this.funcionarioId)) this.funcionarioId = funcionarios[0].id;
+    const func = funcionarios.find(f => f.id === this.funcionarioId);
+    const periodo = this._periodo();
+
+    const lancamentos = DB.getLancamentosPonto()
+      .filter(l => l.funcionarioId === func.id && l.data >= periodo.inicio && l.data <= periodo.fim)
+      .sort((a, b) => a.data.localeCompare(b.data) || (a.ordem || 0) - (b.ordem || 0));
+
+    // ---- cabeçalho com indicadores ----
+    const diasTrab = lancamentos.filter(l => l.tipo === 'dia').length;
+    const faltas = lancamentos.filter(l => l.tipo === 'falta').length;
+    const total = lancamentos.reduce((s, l) => s + (Number(l.valor) || 0), 0);
+    const indicators = el('div', { class: 'indicators' });
+    [
+      { lbl: 'Dias trabalhados', val: String(diasTrab), accent: 'azul' },
+      { lbl: 'Faltas', val: String(faltas), accent: 'alerta' },
+      { lbl: 'Total do período', val: formatMoneyBR(total), accent: 'sucesso' },
+    ].forEach(c => indicators.appendChild(el('div', { class: 'indicator-card' }, [
+      el('div', { class: 'indicator-icon', style: `--accent: var(--${c.accent})`, html: ICON_PONTO }),
+      el('div', {}, [el('div', { class: 'val' }, c.val), el('div', { class: 'lbl' }, c.lbl)]),
+    ])));
+
+    const novoBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Lançar dia');
+    novoBtn.addEventListener('click', () => openLancamentoPontoModal(null, func));
+    container.appendChild(el('div', { class: 'view-header' }, [
+      el('h2', {}, 'Dias Trabalhados'),
+      indicators,
+      el('div', { class: 'view-actions' }, [novoBtn]),
+    ]));
+
+    // ---- abas por funcionário ----
+    const tabs = el('div', { class: 'modal-tabs' }, funcionarios.map(f => {
+      const t = el('button', { type: 'button', class: `modal-tab ${f.id === func.id ? 'active' : ''}` }, f.nome);
+      t.addEventListener('click', () => { this.funcionarioId = f.id; Views.refreshCurrent(); });
+      return t;
+    }));
+    container.appendChild(tabs);
+
+    // ---- período ----
+    const inicioInp = el('input', { type: 'date', value: periodo.inicio });
+    const fimInp = el('input', { type: 'date', value: periodo.fim });
+    const aplicar = () => {
+      if (!inicioInp.value || !fimInp.value) { toast('Informe as duas datas do período.', 'error'); return; }
+      if (fimInp.value < inicioInp.value) { toast('A data final não pode ser antes da inicial.', 'error'); return; }
+      this._setPeriodo(inicioInp.value, fimInp.value);
+      Views.refreshCurrent();
+    };
+    inicioInp.addEventListener('change', aplicar);
+    fimInp.addEventListener('change', aplicar);
+    const anterior = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Voltar um mês' }, '‹ Período anterior');
+    const proximo = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Avançar um mês' }, 'Próximo período ›');
+    anterior.addEventListener('click', () => { this._setPeriodo(addMesesISO(periodo.inicio, -1), addMesesISO(periodo.fim, -1)); Views.refreshCurrent(); });
+    proximo.addEventListener('click', () => { this._setPeriodo(addMesesISO(periodo.inicio, 1), addMesesISO(periodo.fim, 1)); Views.refreshCurrent(); });
+    const editarFuncBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Editar funcionário');
+    editarFuncBtn.addEventListener('click', () => openFuncionarioPontoModal(func));
+    container.appendChild(el('div', { class: 'filters-bar' }, [
+      anterior, el('label', { class: 'ponto-periodo' }, ['De ', inicioInp]), el('label', { class: 'ponto-periodo' }, ['até ', fimInp]), proximo, editarFuncBtn,
+    ]));
+
+    // ---- folha (formato da planilha) ----
+    const titulo = `${func.nomeCompleto || func.nome} — ${formatDateBR(periodo.inicio)} a ${formatDateBR(periodo.fim)}`;
+    const sheet = el('div', { class: 'ponto-sheet' }, [el('div', { class: 'ponto-titulo' }, titulo)]);
+    if (!lancamentos.length) {
+      sheet.appendChild(el('div', { class: 'empty-state' }, 'Nenhum lançamento neste período. Use "+ Lançar dia".'));
+    } else {
+      const rows = lancamentos.map(l => criarLinhaPonto(l, func));
+      rows.push(el('tr', { class: 'ponto-total' }, [
+        el('td', { 'data-label': 'Total' }, 'TOTAL'), el('td', { 'data-label': 'Valores' }, formatMoneyBR(total)), el('td', { colspan: '2', 'data-label': 'Resumo' }, `${diasTrab} dia(s) trabalhado(s) · ${faltas} falta(s)`),
+      ]));
+      sheet.appendChild(el('table', { class: 'data-table ponto-table' }, [
+        el('thead', {}, el('tr', {}, ['Data', 'Valores', 'Empresa', 'Ações'].map(h => el('th', {}, h)))),
+        el('tbody', {}, rows),
+      ]));
+    }
+    container.appendChild(sheet);
+  },
+};
+
+function criarLinhaPonto(l, func) {
+  const destacar = l.destaque || l.tipo === 'falta' || l.tipo === 'desconto' || l.tipo === 'acrescimo';
+  const editBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Editar');
+  editBtn.addEventListener('click', () => openLancamentoPontoModal(l.id, func));
+  const excluirBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Excluir');
+  excluirBtn.addEventListener('click', () => {
+    if (!confirmDialog(`Excluir o lançamento de ${formatDateBR(l.data)}?`)) return;
+    DB.deleteLancamentoPonto(l.id);
+    toast('Lançamento excluído.', 'success');
+    Views.refreshCurrent();
+  });
+  const texto = l.tipo === 'falta' && !l.descricao ? 'FALTA' : (l.descricao || '');
+  return el('tr', { class: destacar ? 'ponto-destaque' : '' }, [
+    el('td', {}, formatDateBR(l.data)),
+    el('td', {}, fmtValorPonto(l.valor)),
+    el('td', {}, texto),
+    el('td', { class: 'table-actions' }, [editBtn, excluirBtn]),
+  ]);
+}
+
+function openLancamentoPontoModal(lancId, func) {
+  const isNew = !lancId;
+  const original = isNew ? null : DB.getLancamentoPonto(lancId);
+  if (!isNew && !original) { toast('Lançamento não encontrado.', 'error'); return; }
+  const periodo = DiasTrabalhadosView._periodo();
+  const l = original ? { ...original } : {
+    tipo: 'dia', data: todayISO() >= periodo.inicio && todayISO() <= periodo.fim ? todayISO() : periodo.inicio,
+    valor: func.diaria, descricao: '', destaque: false,
+  };
+
+  const refs = {};
+  refs.data = el('input', { type: 'date', value: l.data, required: '' });
+  refs.tipo = el('select', {}, TIPOS_PONTO.map(t => el('option', { value: t.id }, t.label)));
+  refs.tipo.value = l.tipo;
+  refs.valor = el('input', { type: 'number', min: '0', step: '1', value: Math.abs(Number(l.valor) || 0) });
+  refs.descricao = el('input', { type: 'text', value: l.descricao || '', list: 'ponto-obras-lista', placeholder: 'Ex.: 811 - Andrade & Rocha, TRANSPORTE, EMPRESA' });
+  const lista = el('datalist', { id: 'ponto-obras-lista' }, [
+    ...[...new Set(DB.getObras().map(o => o.nomeObra).filter(Boolean))].map(n => el('option', { value: n })),
+    el('option', { value: 'EMPRESA' }),
+  ]);
+  refs.destaque = el('input', { type: 'checkbox' });
+  refs.destaque.checked = !!l.destaque;
+  const destaqueLabel = el('label', { class: 'field col-2', style: 'flex-direction:row;align-items:center;gap:8px;' }, [refs.destaque, 'Destacar em amarelo (ex.: sábado, feriado)']);
+
+  refs.ate = el('input', { type: 'date', value: '', min: l.data });
+  refs.fds = el('input', { type: 'checkbox' });
+  const fdsLabel = el('label', { class: 'field', style: 'flex-direction:row;align-items:center;gap:8px;' }, [refs.fds, 'Incluir sábados e domingos']);
+  const repetirBox = el('div', { class: 'form-grid col-2' }, [
+    field('Repetir até (opcional — um lançamento por dia)', refs.ate),
+    fdsLabel,
+  ]);
+
+  const valorField = field('Valor (R$)', refs.valor);
+  function aoMudarTipo(auto) {
+    const t = refs.tipo.value;
+    valorField.style.display = t === 'falta' ? 'none' : '';
+    repetirBox.style.display = isNew && (t === 'dia' || t === 'falta') ? '' : 'none';
+    if (auto) {
+      if (t === 'dia') refs.valor.value = func.diaria;
+      if (t === 'falta') refs.valor.value = 0;
+    }
+    if (t === 'falta' && !refs.descricao.value.trim()) refs.descricao.value = 'FALTA';
+    if (t !== 'falta' && refs.descricao.value === 'FALTA' && auto) refs.descricao.value = '';
+    valorField.firstChild.nodeValue = t === 'desconto' ? 'Valor do desconto (R$)' : 'Valor (R$)';
+  }
+  refs.tipo.addEventListener('change', () => aoMudarTipo(true));
+  refs.data.addEventListener('change', () => { refs.ate.min = refs.data.value; });
+
+  const body = el('div', { class: 'form-grid' }, [
+    field('Data', refs.data), field('Tipo', refs.tipo),
+    valorField,
+    field('Empresa / descrição', refs.descricao),
+    destaqueLabel, repetirBox, lista,
+  ]);
+  aoMudarTipo(false);
+
+  const cancelarBtn = el('button', { class: 'btn btn-ghost', type: 'button', onclick: closeModal }, 'Cancelar');
+  const salvarBtn = el('button', { class: 'btn btn-primary', type: 'button' }, isNew ? 'Lançar' : 'Salvar alterações');
+  salvarBtn.addEventListener('click', () => {
+    const tipo = refs.tipo.value;
+    if (!refs.data.value) { toast('Informe a data.', 'error'); return; }
+    let valor = Number(refs.valor.value) || 0;
+    if (tipo === 'falta') valor = 0;
+    else if (valor <= 0) { toast('Informe um valor maior que zero.', 'error'); return; }
+    if (tipo === 'desconto') valor = -Math.abs(valor);
+    const descricao = refs.descricao.value.trim() || (tipo === 'falta' ? 'FALTA' : '');
+    if (tipo !== 'falta' && !descricao) { toast('Informe a empresa/descrição (obra, transporte, etc.).', 'error'); return; }
+
+    const base = {
+      funcionarioId: func.id, tipo, valor, descricao,
+      destaque: refs.destaque.checked,
+    };
+    // Vários dias de uma vez: um lançamento por dia, pulando fim de semana se não marcado.
+    if (isNew && (tipo === 'dia' || tipo === 'falta') && refs.ate.value) {
+      if (refs.ate.value < refs.data.value) { toast('A data final não pode ser antes da inicial.', 'error'); return; }
+      let n = 0;
+      for (let d = refs.data.value, guarda = 0; d <= refs.ate.value && guarda < 400; d = addDaysISO(d, 1), guarda++) {
+        const dow = new Date(d + 'T00:00:00').getDay();
+        if (!refs.fds.checked && (dow === 0 || dow === 6) && d !== refs.data.value) continue;
+        DB.upsertLancamentoPonto({ ...base, id: uid('pto'), data: d, ordem: Date.now() + n });
+        n++;
+      }
+      closeModal();
+      toast(`${n} lançamento(s) criado(s).`, 'success');
+    } else {
+      DB.upsertLancamentoPonto({ ...base, id: lancId || uid('pto'), data: refs.data.value, ordem: original ? original.ordem : Date.now() });
+      closeModal();
+      toast(isNew ? 'Lançamento criado.' : 'Lançamento atualizado.', 'success');
+    }
+    // Se o lançamento caiu fora do período exibido, amplia o período para ele aparecer.
+    const p = DiasTrabalhadosView._periodo();
+    if (refs.data.value < p.inicio) DiasTrabalhadosView._setPeriodo(refs.data.value, p.fim);
+    else if ((refs.ate.value || refs.data.value) > p.fim) DiasTrabalhadosView._setPeriodo(p.inicio, refs.ate.value || refs.data.value);
+    Views.refreshCurrent();
+  });
+
+  openModal({
+    title: `${isNew ? 'Lançar dia' : 'Editar lançamento'} — ${func.nome}`,
+    body, foot: [cancelarBtn, salvarBtn], size: 'sm',
+  });
+}
+
+function openFuncionarioPontoModal(func) {
+  const nome = el('input', { type: 'text', value: func.nome, required: '' });
+  const completo = el('input', { type: 'text', value: func.nomeCompleto || '', placeholder: 'Nome que aparece no título da folha' });
+  const diaria = el('input', { type: 'number', min: '0', step: '1', value: func.diaria });
+  const body = el('div', { class: 'form-grid' }, [
+    field('Nome (aba)', nome), field('Valor da diária (R$)', diaria),
+    field('Nome completo (título da folha)', completo, 'col-2'),
+  ]);
+  const salvar = el('button', { class: 'btn btn-primary', type: 'button' }, 'Salvar');
+  salvar.addEventListener('click', () => {
+    if (!nome.value.trim()) { toast('Informe o nome.', 'error'); return; }
+    DB.upsertFuncionarioPonto({ ...func, nome: nome.value.trim(), nomeCompleto: completo.value.trim(), diaria: Number(diaria.value) || 0 });
+    closeModal();
+    toast('Funcionário atualizado. A nova diária vale para os próximos lançamentos.', 'success');
+    Views.refreshCurrent();
+  });
+  openModal({
+    title: `Editar funcionário — ${func.nome}`,
+    body, foot: [el('button', { class: 'btn btn-ghost', type: 'button', onclick: closeModal }, 'Cancelar'), salvar], size: 'sm',
+  });
+}

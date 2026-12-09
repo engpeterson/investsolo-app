@@ -12,6 +12,7 @@ const Views = {
   obras: ObrasView,
   relatorios: RelatoriosView,
   'contas-pagar': ContasPagarView,
+  'dias-trabalhados': DiasTrabalhadosView,
   usuarios: UsuariosView,
   refreshCurrent() {
     const view = this[AppState.currentView];

@@ -12,6 +12,9 @@ const STORAGE_KEYS = {
   CONTAS_PAGAR: 'is_contas_pagar',
   FINANCAS_PESSOAIS: 'is_financas_pessoais',
   FINANCAS_PESSOAIS_SEEDED: 'is_financas_pessoais_seeded_v1',
+  FUNCIONARIOS_PONTO: 'is_ponto_funcionarios',
+  PONTO_LANCAMENTOS: 'is_ponto_lancamentos',
+  PONTO_PERIODO: 'is_ponto_periodo',
 };
 
 const COLUNAS = [
@@ -160,6 +163,28 @@ const DB = {
   // nesses dias é a própria obra (caixas na tela da obra). Não há mais configuração
   // geral na Agenda.
   getConfigAgenda() { return { trabalhaSabado: true, trabalhaDomingo: true }; },
+
+  // ---- Dias trabalhados dos funcionários (folha de ponto) — guardados na nuvem ----
+  getFuncionariosPonto() { return this._read(STORAGE_KEYS.FUNCIONARIOS_PONTO, []); },
+  saveFuncionariosPonto(list) { this._write(STORAGE_KEYS.FUNCIONARIOS_PONTO, list); },
+  upsertFuncionarioPonto(f) {
+    const list = this.getFuncionariosPonto();
+    const idx = list.findIndex(x => x.id === f.id);
+    if (idx >= 0) list[idx] = f; else list.push(f);
+    this.saveFuncionariosPonto(list);
+    return f;
+  },
+  getLancamentosPonto() { return this._read(STORAGE_KEYS.PONTO_LANCAMENTOS, []); },
+  saveLancamentosPonto(list) { this._write(STORAGE_KEYS.PONTO_LANCAMENTOS, list); },
+  getLancamentoPonto(id) { return this.getLancamentosPonto().find(l => l.id === id); },
+  upsertLancamentoPonto(l) {
+    const list = this.getLancamentosPonto();
+    const idx = list.findIndex(x => x.id === l.id);
+    if (idx >= 0) list[idx] = l; else list.push(l);
+    this.saveLancamentosPonto(list);
+    return l;
+  },
+  deleteLancamentoPonto(id) { this.saveLancamentosPonto(this.getLancamentosPonto().filter(l => l.id !== id)); },
 
   getContasPagar() { return this._read(STORAGE_KEYS.CONTAS_PAGAR, []); },
   saveContasPagar(list) { this._write(STORAGE_KEYS.CONTAS_PAGAR, list); },

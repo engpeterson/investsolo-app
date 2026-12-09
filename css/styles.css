@@ -344,6 +344,16 @@ input, select, textarea { font-family: inherit; }
 .empty-state { text-align: center; padding: 40px 20px; color: var(--text-muted); }
 
 /* ===== Responsive ===== */
+/* ===== Dias trabalhados (folha no formato da planilha) ===== */
+.ponto-sheet { max-width: 760px; }
+.ponto-titulo { background: var(--azul); color: #fff; text-align: center; font-weight: 800; padding: 10px 14px; border-radius: var(--radius) var(--radius) 0 0; }
+.ponto-sheet .data-table { border-radius: 0 0 var(--radius) var(--radius); }
+.ponto-sheet .empty-state { background: var(--surface); border-radius: 0 0 var(--radius) var(--radius); }
+.ponto-periodo { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+.data-table .ponto-destaque td, .data-table .ponto-destaque:hover td { background: #fff3a3; color: #3a2f00; font-weight: 700; }
+:root[data-theme="dark"] .data-table .ponto-destaque td, :root[data-theme="dark"] .data-table .ponto-destaque:hover td { background: #5e4e00; color: #ffe98a; }
+.data-table .ponto-total td { font-weight: 800; background: var(--cinza-100); }
+
 @media (max-width: 900px) {
   .sidebar { position: fixed; z-index: 90; height: 100vh; transform: translateX(-100%); }
   .sidebar.open { transform: translateX(0); }
@@ -508,4 +518,18 @@ input, select, textarea { font-family: inherit; }
   .toast-wrap { left: 12px; right: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); }
   .toast { max-width: none; }
   .nuvem-status { bottom: calc(72px + env(safe-area-inset-bottom)); right: 10px; }
+}
+
+/* ===== Dias trabalhados no celular ===== */
+@media (max-width: 640px) {
+  .ponto-sheet { max-width: none; }
+  .ponto-titulo { font-size: 14px; }
+  .ponto-periodo { width: 100%; justify-content: space-between; }
+  .ponto-periodo input { flex: 1; min-width: 0; }
+  .data-table tr.ponto-destaque { background: #fff3a3; border-color: #e6cf55; }
+  .data-table .ponto-destaque td, .data-table .ponto-destaque:hover td { background: transparent; color: #3a2f00; }
+  :root[data-theme="dark"] .data-table tr.ponto-destaque { background: #5e4e00; border-color: #8a7300; }
+  :root[data-theme="dark"] .data-table .ponto-destaque td { color: #ffe98a; }
+  .data-table tr.ponto-total { background: var(--cinza-100); }
+  .data-table tr.ponto-total td { background: transparent; }
 }

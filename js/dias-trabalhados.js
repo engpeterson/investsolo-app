@@ -53,6 +53,51 @@ function garantirFuncionariosPonto() {
   return lista;
 }
 
+// ---- pagamento do período ----
+function pagamentoDoPeriodo(funcId, inicio, fim) {
+  return DB.getPagamentosPonto().find(p => p.funcionarioId === funcId && p.inicio === inicio && p.fim === fim);
+}
+// Data dentro de algum período já pago do funcionário (trava edição/exclusão/novos lançamentos)
+function dataEmPeriodoPago(funcId, data) {
+  return DB.getPagamentosPonto().find(p => p.funcionarioId === funcId && data >= p.inicio && data <= p.fim);
+}
+
+function exportarPagamentoPDF(func, periodo, lancamentos, pagamento) {
+  if (!window.jspdf) { toast('Biblioteca de PDF não carregada.', 'error'); return; }
+  if (!lancamentos.length) { toast('Não há lançamentos neste período para exportar.', 'error'); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  const diasTrab = lancamentos.filter(l => l.tipo === 'dia').length;
+  const faltas = lancamentos.filter(l => l.tipo === 'falta').length;
+  const total = lancamentos.reduce((s, l) => s + (Number(l.valor) || 0), 0);
+  const nome = func.nomeCompleto || func.nome;
+
+  doc.setFontSize(16); doc.setTextColor(10, 61, 145);
+  doc.text('InvestSolo — Dias Trabalhados', 14, 18);
+  doc.setFontSize(12); doc.setTextColor(40);
+  doc.text(nome, 14, 27);
+  doc.setFontSize(10); doc.setTextColor(90);
+  doc.text(`Período: ${formatDateBR(periodo.inicio)} a ${formatDateBR(periodo.fim)}`, 14, 33);
+  if (pagamento) { doc.setTextColor(20, 120, 60); doc.text(`PAGO em ${formatDateBR(pagamento.pagoEm)}`, 14, 39); }
+
+  const destaca = (l) => l.destaque || l.tipo === 'falta' || l.tipo === 'desconto' || l.tipo === 'acrescimo';
+  doc.autoTable({
+    startY: pagamento ? 44 : 38,
+    head: [['Data', 'Valores', 'Empresa']],
+    body: lancamentos.map(l => [formatDateBR(l.data), fmtValorPonto(l.valor), l.tipo === 'falta' && !l.descricao ? 'FALTA' : (l.descricao || '')]),
+    foot: [['TOTAL', formatMoneyBR(total), `${diasTrab} dia(s) trabalhado(s) · ${faltas} falta(s)`]],
+    headStyles: { fillColor: [10, 61, 145] },
+    footStyles: { fillColor: [235, 238, 243], textColor: 20, fontStyle: 'bold' },
+    styles: { fontSize: 10, cellPadding: 1.8 },
+    didParseCell: (d) => {
+      if (d.section === 'body' && destaca(lancamentos[d.row.index])) { d.cell.styles.fillColor = [255, 243, 163]; d.cell.styles.fontStyle = 'bold'; }
+    },
+  });
+  const arq = (func.nome + '-' + periodo.inicio + '-a-' + periodo.fim).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9-]+/g, '-');
+  doc.save(`dias-trabalhados-${arq}.pdf`);
+  toast('PDF gerado.', 'success');
+}
+
 const DiasTrabalhadosView = {
   funcionarioId: null,
   periodo: null,
@@ -94,12 +139,47 @@ const DiasTrabalhadosView = {
       el('div', {}, [el('div', { class: 'val' }, c.val), el('div', { class: 'lbl' }, c.lbl)]),
     ])));
 
-    const novoBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Lançar dia');
-    novoBtn.addEventListener('click', () => openLancamentoPontoModal(null, func));
+    const pagamento = pagamentoDoPeriodo(func.id, periodo.inicio, periodo.fim);
+    const acoes = [];
+    const pdfBtn = el('button', { class: 'btn btn-ghost', type: 'button' }, 'Exportar PDF');
+    pdfBtn.addEventListener('click', () => exportarPagamentoPDF(func, periodo, lancamentos, pagamento));
+    acoes.push(pdfBtn);
+    if (pagamento) {
+      const reabrirBtn = el('button', { class: 'btn btn-ghost', type: 'button' }, 'Reabrir período');
+      reabrirBtn.addEventListener('click', () => {
+        if (!confirmDialog('Reabrir este período? Ele deixa de constar como pago e os lançamentos voltam a poder ser editados.')) return;
+        DB.deletePagamentoPonto(pagamento.id);
+        toast('Período reaberto.', 'success');
+        Views.refreshCurrent();
+      });
+      const novaBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Nova marcação');
+      novaBtn.addEventListener('click', () => {
+        const ini = addDaysISO(periodo.fim, 1);
+        this._setPeriodo(ini, addDaysISO(addMesesISO(ini, 1), -1));
+        Views.refreshCurrent();
+        toast('Novo período aberto: ' + formatDateBR(this.periodo.inicio) + ' a ' + formatDateBR(this.periodo.fim) + '.', 'success');
+      });
+      acoes.push(reabrirBtn, novaBtn);
+    } else {
+      const pagarBtn = el('button', { class: 'btn btn-ghost', type: 'button' }, 'Marcar como pago');
+      pagarBtn.addEventListener('click', () => {
+        if (!lancamentos.length) { toast('Não há lançamentos neste período para pagar.', 'error'); return; }
+        if (!confirmDialog(`Marcar como pago o período de ${formatDateBR(periodo.inicio)} a ${formatDateBR(periodo.fim)} de ${func.nome} (${formatMoneyBR(total)})? Os lançamentos ficam travados.`)) return;
+        DB.addPagamentoPonto({
+          id: uid('pgto'), funcionarioId: func.id, inicio: periodo.inicio, fim: periodo.fim,
+          total, dias: diasTrab, faltas, pagoEm: todayISO(), por: (Auth.getCurrentUser() || {}).nome || '',
+        });
+        toast('Período marcado como pago.', 'success');
+        Views.refreshCurrent();
+      });
+      const novoBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Lançar dia');
+      novoBtn.addEventListener('click', () => openLancamentoPontoModal(null, func));
+      acoes.push(pagarBtn, novoBtn);
+    }
     container.appendChild(el('div', { class: 'view-header' }, [
       el('h2', {}, 'Dias Trabalhados'),
       indicators,
-      el('div', { class: 'view-actions' }, [novoBtn]),
+      el('div', { class: 'view-actions' }, acoes),
     ]));
 
     // ---- abas por funcionário ----
@@ -134,10 +214,11 @@ const DiasTrabalhadosView = {
     // ---- folha (formato da planilha) ----
     const titulo = `${func.nomeCompleto || func.nome} — ${formatDateBR(periodo.inicio)} a ${formatDateBR(periodo.fim)}`;
     const sheet = el('div', { class: 'ponto-sheet' }, [el('div', { class: 'ponto-titulo' }, titulo)]);
+    if (pagamento) sheet.appendChild(el('div', { class: 'ponto-pago' }, `PAGO em ${formatDateBR(pagamento.pagoEm)} · ${formatMoneyBR(pagamento.total)}`));
     if (!lancamentos.length) {
       sheet.appendChild(el('div', { class: 'empty-state' }, 'Nenhum lançamento neste período. Use "+ Lançar dia".'));
     } else {
-      const rows = lancamentos.map(l => criarLinhaPonto(l, func));
+      const rows = lancamentos.map(l => criarLinhaPonto(l, func, !!pagamento));
       rows.push(el('tr', { class: 'ponto-total' }, [
         el('td', { 'data-label': 'Total' }, 'TOTAL'), el('td', { 'data-label': 'Valores' }, formatMoneyBR(total)), el('td', { colspan: '2', 'data-label': 'Resumo' }, `${diasTrab} dia(s) trabalhado(s) · ${faltas} falta(s)`),
       ]));
@@ -150,7 +231,7 @@ const DiasTrabalhadosView = {
   },
 };
 
-function criarLinhaPonto(l, func) {
+function criarLinhaPonto(l, func, travado) {
   const destacar = l.destaque || l.tipo === 'falta' || l.tipo === 'desconto' || l.tipo === 'acrescimo';
   const editBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Editar');
   editBtn.addEventListener('click', () => openLancamentoPontoModal(l.id, func));
@@ -166,7 +247,9 @@ function criarLinhaPonto(l, func) {
     el('td', {}, formatDateBR(l.data)),
     el('td', {}, fmtValorPonto(l.valor)),
     el('td', {}, texto),
-    el('td', { class: 'table-actions' }, [editBtn, excluirBtn]),
+    (travado || dataEmPeriodoPago(func.id, l.data))
+      ? el('td', { class: 'ponto-vazio' })
+      : el('td', { class: 'table-actions' }, [editBtn, excluirBtn]),
   ]);
 }
 
@@ -238,6 +321,12 @@ function openLancamentoPontoModal(lancId, func) {
     const descricao = refs.descricao.value.trim() || (tipo === 'falta' ? 'FALTA' : '');
     if (tipo !== 'falta' && !descricao) { toast('Informe a empresa/descrição (obra, transporte, etc.).', 'error'); return; }
 
+    const intervalo = (isNew && (tipo === 'dia' || tipo === 'falta') && refs.ate.value) ? [refs.data.value, refs.ate.value] : [refs.data.value];
+    for (let d = refs.data.value; d <= intervalo[intervalo.length - 1] && d; d = addDaysISO(d, 1)) {
+      const pg = dataEmPeriodoPago(func.id, d);
+      if (pg) { toast(`${formatDateBR(d)} está em um período já pago (${formatDateBR(pg.inicio)} a ${formatDateBR(pg.fim)}). Reabra o período para alterar.`, 'error'); return; }
+      if (d > '2100-01-01') break;
+    }
     const base = {
       funcionarioId: func.id, tipo, valor, descricao,
       destaque: refs.destaque.checked,

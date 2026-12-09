@@ -15,6 +15,7 @@ const NUVEM_CHAVES = [
   STORAGE_KEYS.FINANCAS_PESSOAIS,
   STORAGE_KEYS.FUNCIONARIOS_PONTO,
   STORAGE_KEYS.PONTO_LANCAMENTOS,
+  STORAGE_KEYS.PONTO_PAGAMENTOS,
 ];
 
 function clonar(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }

@@ -353,6 +353,12 @@ input, select, textarea { font-family: inherit; }
 .data-table .ponto-destaque td, .data-table .ponto-destaque:hover td { background: #fff3a3; color: #3a2f00; font-weight: 700; }
 :root[data-theme="dark"] .data-table .ponto-destaque td, :root[data-theme="dark"] .data-table .ponto-destaque:hover td { background: #5e4e00; color: #ffe98a; }
 .data-table .ponto-total td { font-weight: 800; background: var(--cinza-100); }
+.ponto-pago { background: #dff5e6; color: #14532d; font-weight: 700; font-size: 13px; text-align: center; padding: 6px 14px; }
+:root[data-theme="dark"] .ponto-pago { background: #14532d; color: #d1fae5; }
+@media (min-width: 641px) {
+  .ponto-table th, .ponto-table td { padding: 4px 12px; }
+  .ponto-table .btn-sm { padding: 2px 10px; font-size: 12px; }
+}
 
 @media (max-width: 900px) {
   .sidebar { position: fixed; z-index: 90; height: 100vh; transform: translateX(-100%); }
@@ -530,6 +536,10 @@ input, select, textarea { font-family: inherit; }
   .data-table .ponto-destaque td, .data-table .ponto-destaque:hover td { background: transparent; color: #3a2f00; }
   :root[data-theme="dark"] .data-table tr.ponto-destaque { background: #5e4e00; border-color: #8a7300; }
   :root[data-theme="dark"] .data-table .ponto-destaque td { color: #ffe98a; }
+  .ponto-table td.ponto-vazio { display: none; }
+  .ponto-table tr { margin-bottom: 6px; padding: 2px 12px; }
+  .ponto-table td { padding: 4px 0; font-size: 13px; }
+  .ponto-pago { border-radius: 0; }
   .data-table tr.ponto-total { background: var(--cinza-100); }
   .data-table tr.ponto-total td { background: transparent; }
 }

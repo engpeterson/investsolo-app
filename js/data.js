@@ -14,6 +14,7 @@ const STORAGE_KEYS = {
   FINANCAS_PESSOAIS_SEEDED: 'is_financas_pessoais_seeded_v1',
   FUNCIONARIOS_PONTO: 'is_ponto_funcionarios',
   PONTO_LANCAMENTOS: 'is_ponto_lancamentos',
+  PONTO_PAGAMENTOS: 'is_ponto_pagamentos',
   PONTO_PERIODO: 'is_ponto_periodo',
 };
 
@@ -185,6 +186,11 @@ const DB = {
     return l;
   },
   deleteLancamentoPonto(id) { this.saveLancamentosPonto(this.getLancamentosPonto().filter(l => l.id !== id)); },
+  // Períodos já pagos: {id, funcionarioId, inicio, fim, total, dias, faltas, pagoEm, por}
+  getPagamentosPonto() { return this._read(STORAGE_KEYS.PONTO_PAGAMENTOS, []); },
+  savePagamentosPonto(list) { this._write(STORAGE_KEYS.PONTO_PAGAMENTOS, list); },
+  addPagamentoPonto(p) { const list = this.getPagamentosPonto(); list.push(p); this.savePagamentosPonto(list); return p; },
+  deletePagamentoPonto(id) { this.savePagamentosPonto(this.getPagamentosPonto().filter(p => p.id !== id)); },
 
   getContasPagar() { return this._read(STORAGE_KEYS.CONTAS_PAGAR, []); },
   saveContasPagar(list) { this._write(STORAGE_KEYS.CONTAS_PAGAR, list); },

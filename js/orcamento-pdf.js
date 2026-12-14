@@ -126,9 +126,12 @@ function criarObraDeOrcamento(dados, nomeArquivo, anexo) {
   const refProposta = dados.numeroProposta ? ` (Proposta nº ${dados.numeroProposta})` : '';
   const { cliente, criado } = encontrarOuCriarCliente(dados, nomeArquivo, refProposta);
 
-  const nomeObra = dados.tipoSondagem
-    ? `Sondagem ${dados.tipoSondagem}${cliente ? ' — ' + cliente.nome : ''}`
-    : (cliente ? `Orçamento — ${cliente.nome}` : `Nova obra (orçamento ${nomeArquivo})`);
+  // Padrão do nome da obra: "código - TIPO — cliente" (o código é o nº da proposta).
+  const codTipo = dados.numeroProposta
+    ? `${dados.numeroProposta} - ${dados.tipoSondagem || 'Orçamento'}`
+    : (dados.tipoSondagem || '');
+  const nomeObra = [codTipo, cliente ? cliente.nome : ''].filter(Boolean).join(' — ')
+    || `Nova obra (orçamento ${nomeArquivo})`;
 
   const usuario = Auth.getCurrentUser();
   const obs = [`Obra criada automaticamente a partir do orçamento "${nomeArquivo}"${refProposta}. Confira e complete os dados antes de agendar a equipe.`];

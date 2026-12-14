@@ -54,8 +54,25 @@ function garantirFuncionariosPonto() {
 }
 
 // ---- pagamento do período ----
-function pagamentoDoPeriodo(funcId, inicio, fim) {
-  return DB.getPagamentosPonto().find(p => p.funcionarioId === funcId && p.inicio === inicio && p.fim === fim);
+function pagamentosDoFunc(funcId) {
+  return DB.getPagamentosPonto().filter(p => p.funcionarioId === funcId).sort((a, b) => a.inicio.localeCompare(b.inicio));
+}
+// Início do período em aberto: o dia seguinte ao último pagamento (ou o padrão 21 se nunca pagou).
+function inicioAbertoPonto(funcId) {
+  const pg = pagamentosDoFunc(funcId);
+  return pg.length ? addDaysISO(pg[pg.length - 1].fim, 1) : periodoPadraoPonto().inicio;
+}
+// O pagamento vale só até o último dia lançado; assim os dias seguintes nunca ficam travados.
+function normalizarPagamentosPonto() {
+  const lancs = DB.getLancamentosPonto();
+  const lista = DB.getPagamentosPonto();
+  let mudou = false;
+  lista.forEach(p => {
+    const datas = lancs.filter(l => l.funcionarioId === p.funcionarioId && l.data >= p.inicio && l.data <= p.fim).map(l => l.data).sort();
+    const ultima = datas[datas.length - 1];
+    if (ultima && ultima < p.fim) { p.fim = ultima; mudou = true; }
+  });
+  if (mudou) DB.savePagamentosPonto(lista);
 }
 // Data dentro de algum período já pago do funcionário (trava edição/exclusão/novos lançamentos)
 function dataEmPeriodoPago(funcId, data) {
@@ -100,18 +117,16 @@ function exportarPagamentoPDF(func, periodo, lancamentos, pagamento) {
 
 const DiasTrabalhadosView = {
   funcionarioId: null,
-  periodo: null,
-
-  _periodo() {
-    if (!this.periodo) {
-      const salvo = DB._read(STORAGE_KEYS.PONTO_PERIODO, null);
-      this.periodo = salvo && salvo.inicio && salvo.fim ? salvo : periodoPadraoPonto();
-    }
-    return this.periodo;
+  // Cada funcionário tem o seu período: começa numa data e segue em aberto até ser pago.
+  _inicioDe(funcId) {
+    const salvo = DB._read(STORAGE_KEYS.PONTO_PERIODO, {});
+    return (salvo && typeof salvo[funcId] === 'string' && salvo[funcId]) || inicioAbertoPonto(funcId);
   },
-  _setPeriodo(inicio, fim) {
-    this.periodo = { inicio, fim };
-    DB._write(STORAGE_KEYS.PONTO_PERIODO, this.periodo);
+  _setInicio(funcId, inicio) {
+    const salvo = DB._read(STORAGE_KEYS.PONTO_PERIODO, {});
+    const novo = (salvo && !salvo.inicio) ? { ...salvo } : {};
+    novo[funcId] = inicio;
+    DB._write(STORAGE_KEYS.PONTO_PERIODO, novo);
   },
 
   render(container) {
@@ -119,11 +134,19 @@ const DiasTrabalhadosView = {
     const funcionarios = garantirFuncionariosPonto();
     if (!funcionarios.some(f => f.id === this.funcionarioId)) this.funcionarioId = funcionarios[0].id;
     const func = funcionarios.find(f => f.id === this.funcionarioId);
-    const periodo = this._periodo();
+    normalizarPagamentosPonto();
+    const inicio = this._inicioDe(func.id);
+    const pagamentos = pagamentosDoFunc(func.id);
+    const pagamento = pagamentos.find(p => p.inicio === inicio);
+    const proximoPg = pagamentos.find(p => p.inicio > inicio);
+    // fim: o do pagamento, ou o dia anterior ao próximo pagamento; em aberto não tem fim.
+    const fimView = pagamento ? pagamento.fim : (proximoPg ? addDaysISO(proximoPg.inicio, -1) : null);
 
     const lancamentos = DB.getLancamentosPonto()
-      .filter(l => l.funcionarioId === func.id && l.data >= periodo.inicio && l.data <= periodo.fim)
+      .filter(l => l.funcionarioId === func.id && l.data >= inicio && (!fimView || l.data <= fimView))
       .sort((a, b) => a.data.localeCompare(b.data) || (a.ordem || 0) - (b.ordem || 0));
+    const ultimaData = lancamentos.length ? lancamentos[lancamentos.length - 1].data : inicio;
+    const periodo = { inicio, fim: fimView || ultimaData };
 
     // ---- cabeçalho com indicadores ----
     const diasTrab = lancamentos.filter(l => l.tipo === 'dia').length;
@@ -139,7 +162,6 @@ const DiasTrabalhadosView = {
       el('div', {}, [el('div', { class: 'val' }, c.val), el('div', { class: 'lbl' }, c.lbl)]),
     ])));
 
-    const pagamento = pagamentoDoPeriodo(func.id, periodo.inicio, periodo.fim);
     const acoes = [];
     const pdfBtn = el('button', { class: 'btn btn-ghost', type: 'button' }, 'Exportar PDF');
     pdfBtn.addEventListener('click', () => exportarPagamentoPDF(func, periodo, lancamentos, pagamento));
@@ -154,21 +176,22 @@ const DiasTrabalhadosView = {
       });
       const novaBtn = el('button', { class: 'btn btn-primary', type: 'button' }, '+ Nova marcação');
       novaBtn.addEventListener('click', () => {
-        const ini = addDaysISO(periodo.fim, 1);
-        this._setPeriodo(ini, addDaysISO(addMesesISO(ini, 1), -1));
+        const ini = inicioAbertoPonto(func.id);
+        this._setInicio(func.id, ini);
         Views.refreshCurrent();
-        toast('Novo período aberto: ' + formatDateBR(this.periodo.inicio) + ' a ' + formatDateBR(this.periodo.fim) + '.', 'success');
+        toast('Nova marcação aberta a partir de ' + formatDateBR(ini) + '.', 'success');
       });
       acoes.push(reabrirBtn, novaBtn);
     } else {
       const pagarBtn = el('button', { class: 'btn btn-ghost', type: 'button' }, 'Marcar como pago');
       pagarBtn.addEventListener('click', () => {
         if (!lancamentos.length) { toast('Não há lançamentos neste período para pagar.', 'error'); return; }
-        if (!confirmDialog(`Marcar como pago o período de ${formatDateBR(periodo.inicio)} a ${formatDateBR(periodo.fim)} de ${func.nome} (${formatMoneyBR(total)})? Os lançamentos ficam travados.`)) return;
+        if (!confirmDialog(`Marcar como pago de ${formatDateBR(periodo.inicio)} até ${formatDateBR(ultimaData)} (${func.nome}, ${formatMoneyBR(total)})? Os lançamentos desse intervalo ficam travados; os dias seguintes continuam livres.`)) return;
         DB.addPagamentoPonto({
-          id: uid('pgto'), funcionarioId: func.id, inicio: periodo.inicio, fim: periodo.fim,
+          id: uid('pgto'), funcionarioId: func.id, inicio: periodo.inicio, fim: ultimaData,
           total, dias: diasTrab, faltas, pagoEm: todayISO(), por: (Auth.getCurrentUser() || {}).nome || '',
         });
+        this._setInicio(func.id, periodo.inicio);
         toast('Período marcado como pago.', 'success');
         Views.refreshCurrent();
       });
@@ -190,29 +213,26 @@ const DiasTrabalhadosView = {
     }));
     container.appendChild(tabs);
 
-    // ---- período ----
-    const inicioInp = el('input', { type: 'date', value: periodo.inicio });
-    const fimInp = el('input', { type: 'date', value: periodo.fim });
-    const aplicar = () => {
-      if (!inicioInp.value || !fimInp.value) { toast('Informe as duas datas do período.', 'error'); return; }
-      if (fimInp.value < inicioInp.value) { toast('A data final não pode ser antes da inicial.', 'error'); return; }
-      this._setPeriodo(inicioInp.value, fimInp.value);
+    // ---- período (sem data final: segue em aberto até marcar como pago) ----
+    const inicioInp = el('input', { type: 'date', value: inicio });
+    if (pagamento) inicioInp.disabled = true;
+    inicioInp.addEventListener('change', () => {
+      if (!inicioInp.value) { toast('Informe a data de início.', 'error'); return; }
+      this._setInicio(func.id, inicioInp.value);
       Views.refreshCurrent();
-    };
-    inicioInp.addEventListener('change', aplicar);
-    fimInp.addEventListener('change', aplicar);
-    const anterior = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Voltar um mês' }, '‹ Período anterior');
-    const proximo = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Avançar um mês' }, 'Próximo período ›');
-    anterior.addEventListener('click', () => { this._setPeriodo(addMesesISO(periodo.inicio, -1), addMesesISO(periodo.fim, -1)); Views.refreshCurrent(); });
-    proximo.addEventListener('click', () => { this._setPeriodo(addMesesISO(periodo.inicio, 1), addMesesISO(periodo.fim, 1)); Views.refreshCurrent(); });
+    });
+    const anteriorPg = [...pagamentos].reverse().find(p => p.inicio < inicio);
+    const anterior = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'Ver o período pago anterior' }, '‹ Período anterior');
+    if (!anteriorPg) anterior.disabled = true;
+    anterior.addEventListener('click', () => { this._setInicio(func.id, anteriorPg.inicio); Views.refreshCurrent(); });
     const editarFuncBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Editar funcionário');
     editarFuncBtn.addEventListener('click', () => openFuncionarioPontoModal(func));
     container.appendChild(el('div', { class: 'filters-bar' }, [
-      anterior, el('label', { class: 'ponto-periodo' }, ['De ', inicioInp]), el('label', { class: 'ponto-periodo' }, ['até ', fimInp]), proximo, editarFuncBtn,
+      anterior, el('label', { class: 'ponto-periodo' }, [pagamento ? 'Período de ' : 'A partir de ', inicioInp]), editarFuncBtn,
     ]));
 
     // ---- folha (formato da planilha) ----
-    const titulo = `${func.nomeCompleto || func.nome} — ${formatDateBR(periodo.inicio)} a ${formatDateBR(periodo.fim)}`;
+    const titulo = `${func.nomeCompleto || func.nome} — ${fimView ? formatDateBR(inicio) + ' a ' + formatDateBR(fimView) : 'a partir de ' + formatDateBR(inicio)}`;
     const sheet = el('div', { class: 'ponto-sheet' }, [el('div', { class: 'ponto-titulo' }, titulo)]);
     if (pagamento) sheet.appendChild(el('div', { class: 'ponto-pago' }, `PAGO em ${formatDateBR(pagamento.pagoEm)} · ${formatMoneyBR(pagamento.total)}`));
     if (!lancamentos.length) {
@@ -257,9 +277,9 @@ function openLancamentoPontoModal(lancId, func) {
   const isNew = !lancId;
   const original = isNew ? null : DB.getLancamentoPonto(lancId);
   if (!isNew && !original) { toast('Lançamento não encontrado.', 'error'); return; }
-  const periodo = DiasTrabalhadosView._periodo();
+  const inicioView = DiasTrabalhadosView._inicioDe(func.id);
   const l = original ? { ...original } : {
-    tipo: 'dia', data: todayISO() >= periodo.inicio && todayISO() <= periodo.fim ? todayISO() : periodo.inicio,
+    tipo: 'dia', data: todayISO() >= inicioView ? todayISO() : inicioView,
     valor: func.diaria, descricao: '', destaque: false,
   };
 
@@ -348,10 +368,8 @@ function openLancamentoPontoModal(lancId, func) {
       closeModal();
       toast(isNew ? 'Lançamento criado.' : 'Lançamento atualizado.', 'success');
     }
-    // Se o lançamento caiu fora do período exibido, amplia o período para ele aparecer.
-    const p = DiasTrabalhadosView._periodo();
-    if (refs.data.value < p.inicio) DiasTrabalhadosView._setPeriodo(refs.data.value, p.fim);
-    else if ((refs.ate.value || refs.data.value) > p.fim) DiasTrabalhadosView._setPeriodo(p.inicio, refs.ate.value || refs.data.value);
+    // Se o lançamento é anterior ao início exibido, recua o início para ele aparecer.
+    if (refs.data.value < inicioView) DiasTrabalhadosView._setInicio(func.id, refs.data.value);
     Views.refreshCurrent();
   });
 
